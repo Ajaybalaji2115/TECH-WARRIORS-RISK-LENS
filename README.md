@@ -15,6 +15,18 @@
 
 ---
 
+## Architecture Diagrams
+
+### Option 2: Package and Layering Diagram (Preferred)
+
+![RiskLens Package and Layering Diagram](docs/diagrams/option2_package_layering_diagram.png)
+
+### Option 1: System Block Architecture Diagram
+
+![RiskLens System Block Architecture Diagram](docs/diagrams/option1_block_diagram.png)
+
+---
+
 ## Project Workflow
 
 ```mermaid
