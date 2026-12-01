@@ -1,4 +1,4 @@
-# RiskLens---Jatayu
+# TECH-WARRIORS-RISK-LENS
 
 **RiskLens** is a full-stack **Healthcare Risk Score Calculation** platform built around a Google Colab-trained **LightGBM** model (`risklens_model.pkl`). It connects a **React** clinical dashboard, a **Spring Boot** REST API, a **FastAPI** ML inference microservice, and a **MySQL 8** database.
 
