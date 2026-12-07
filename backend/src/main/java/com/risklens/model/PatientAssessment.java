@@ -56,6 +56,9 @@ public class PatientAssessment {
     @Column(columnDefinition = "TEXT")
     private String recommendationsJson;
 
+    @Column(columnDefinition = "TEXT")
+    private String structuredRecommendationsJson;
+
     @Column(length = 100)
     private String modelName;
 
@@ -195,6 +198,14 @@ public class PatientAssessment {
 
     public void setRecommendationsJson(String recommendationsJson) {
         this.recommendationsJson = recommendationsJson;
+    }
+
+    public String getStructuredRecommendationsJson() {
+        return structuredRecommendationsJson;
+    }
+
+    public void setStructuredRecommendationsJson(String structuredRecommendationsJson) {
+        this.structuredRecommendationsJson = structuredRecommendationsJson;
     }
 
     public String getModelName() {

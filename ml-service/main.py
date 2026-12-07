@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+import json
 import os
 import warnings
 
@@ -11,10 +12,16 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from recommendations_engine import (
+    StructuredRecommendation,
+    generate_structured_recommendations,
+)
+
 os.environ.setdefault("LOKY_MAX_CPU_COUNT", "4")
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = Path(os.getenv("RISKLENS_MODEL_PATH", BASE_DIR / "model" / "risklens_model.pkl"))
+MONITORING_PATH = BASE_DIR / "model" / "monitoring_report.json"
 
 FEATURE_LABELS = {
     "AGE": "Patient Age (yrs)",
@@ -46,6 +53,7 @@ async def lifespan(app: FastAPI):
     bundle = load_model_bundle()
     model_bundle["model"] = bundle["model"]
     model_bundle["features"] = list(bundle["features"])
+    model_bundle["metrics"] = bundle.get("metrics", {})
     yield
     model_bundle.clear()
 
@@ -94,6 +102,7 @@ class PredictionOutput(BaseModel):
     risk_level: Literal["LOW", "MODERATE", "HIGH"]
     risk_drivers: list[RiskDriver]
     recommendations: list[str]
+    structured_recommendations: list[StructuredRecommendation]
     model_name: str
     features_used: list[str]
 
@@ -152,7 +161,17 @@ def model_info() -> dict:
         "num_leaves": int(getattr(model, "num_leaves", 0)),
         "features": features,
         "feature_importances": importances,
+        "metrics": model_bundle.get("metrics", {}),
     }
+
+
+@app.get("/model-monitoring")
+def model_monitoring() -> dict:
+    if MONITORING_PATH.exists():
+        return json.loads(MONITORING_PATH.read_text())
+    from evaluate_monitoring import compute_monitoring_report
+
+    return compute_monitoring_report()
 
 
 @app.post("/predict", response_model=PredictionOutput)
@@ -208,13 +227,26 @@ def predict(payload: PredictionInput) -> PredictionOutput:
 
     drivers.sort(key=lambda d: abs(d.contribution), reverse=True)
 
+    shap_map = {d.feature: d.contribution for d in drivers}
+    structured = generate_structured_recommendations(
+        age=payload.age,
+        previous_visits=payload.previous_visits,
+        previous_inpatients=payload.previous_inpatients,
+        condition_count=payload.condition_count,
+        medication_count=payload.medication_count,
+        days_since_last_visit=payload.days_since_last_visit,
+        risk_level=risk_level,
+        shap_map=shap_map,
+    )
+
     return PredictionOutput(
         risk_score=risk_score,
         risk_probability=round(proba, 4),
         predicted_class=pred_class,
         risk_level=risk_level,
         risk_drivers=drivers,
-        recommendations=build_recommendations(payload, risk_level),
+        recommendations=[f"{r.title}: {r.description}" for r in structured],
+        structured_recommendations=structured,
         model_name="LightGBM (risklens_model.pkl)",
         features_used=features,
     )

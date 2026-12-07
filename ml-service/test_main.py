@@ -14,6 +14,14 @@ def test_health_and_model_info():
         assert info["model_type"] == "LGBMClassifier"
         assert len(info["features"]) == 8
 
+        mon_res = client.get("/model-monitoring")
+        assert mon_res.status_code == 200
+        mon = mon_res.json()
+        assert mon["metrics"]["accuracy"] > 0.90
+        assert mon["metrics"]["pr_auc"] > 0.95
+        assert len(mon["calibration_curve"]) >= 5
+        assert len(mon["fairness_subgroups"]) >= 4
+
 
 def test_predict_high_and_low_profiles():
     with TestClient(app) as client:
@@ -52,4 +60,9 @@ def test_predict_high_and_low_profiles():
         assert high_data["risk_score"] > low_data["risk_score"]
         assert len(high_data["risk_drivers"]) == 8
         assert len(high_data["recommendations"]) >= 1
+        structured = high_data["structured_recommendations"]
+        assert len(structured) >= 3
+        assert structured[0]["priority"] == "HIGH"
+        assert all(item["review_status"] == "PENDING_REVIEW" for item in structured)
+        assert any(item["trigger_feature"] == "MEDICATION_COUNT" for item in structured)
 

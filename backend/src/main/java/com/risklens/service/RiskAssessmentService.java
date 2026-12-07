@@ -4,40 +4,72 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.risklens.dto.*;
 import com.risklens.model.PatientAssessment;
+import com.risklens.model.PatientCareNote;
+import com.risklens.model.PatientDocument;
 import com.risklens.repository.PatientAssessmentRepository;
+import com.risklens.repository.PatientCareNoteRepository;
+import com.risklens.repository.PatientDocumentRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.time.Instant;
+import java.util.*;
 
 @Service
 public class RiskAssessmentService {
 
     private final PatientAssessmentRepository repository;
+    private final PatientCareNoteRepository careNoteRepository;
+    private final PatientDocumentRepository documentRepository;
     private final RestClient mlRestClient;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private AlertsCareTeamService alertsCareTeamService;
 
     public RiskAssessmentService(
             PatientAssessmentRepository repository,
             RestClient mlRestClient,
             ObjectMapper objectMapper
     ) {
+        this(repository, null, null, mlRestClient, objectMapper);
+    }
+
+    @Autowired
+    public RiskAssessmentService(
+            PatientAssessmentRepository repository,
+            PatientCareNoteRepository careNoteRepository,
+            PatientDocumentRepository documentRepository,
+            RestClient mlRestClient,
+            ObjectMapper objectMapper
+    ) {
         this.repository = repository;
+        this.careNoteRepository = careNoteRepository;
+        this.documentRepository = documentRepository;
         this.mlRestClient = mlRestClient;
         this.objectMapper = objectMapper;
     }
 
+    private static final double SUDDEN_DELTA_THRESHOLD = 12.0;
+    private static final double SUDDEN_PCT_THRESHOLD = 25.0;
+    private static final double SIGNIFICANT_RISE_DELTA = 10.0;
+    private static final double SIGNIFICANT_RISE_PCT = 20.0;
+
     public AssessmentResponse calculateAndSave(AssessmentRequest request) {
+        String trimmedName = request.patientName().trim();
         String normalizedGender = request.gender().toUpperCase().startsWith("F") ? "F" : "M";
-        String patientCode = (request.patientCode() != null && !request.patientCode().isBlank())
-                ? request.patientCode().trim().toUpperCase()
-                : "RL-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String patientCode;
+        if (request.patientCode() != null && !request.patientCode().isBlank()) {
+            patientCode = request.patientCode().trim().toUpperCase();
+        } else {
+            patientCode = repository.findFirstByPatientNameIgnoreCaseOrderByCreatedAtDesc(trimmedName)
+                    .map(PatientAssessment::getPatientCode)
+                    .orElseGet(() -> "RL-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        }
 
         MlPredictRequest mlRequest = new MlPredictRequest(
                 request.age(),
@@ -69,7 +101,7 @@ public class RiskAssessmentService {
         }
 
         PatientAssessment entity = new PatientAssessment();
-        entity.setPatientName(request.patientName().trim());
+        entity.setPatientName(trimmedName);
         entity.setPatientCode(patientCode);
         entity.setAge(request.age());
         entity.setGender(normalizedGender);
@@ -85,8 +117,17 @@ public class RiskAssessmentService {
         entity.setModelName(mlResponse.modelName());
         entity.setRiskDriversJson(toJson(mlResponse.riskDrivers()));
         entity.setRecommendationsJson(toJson(mlResponse.recommendations()));
+        entity.setStructuredRecommendationsJson(toJson(
+                mlResponse.structuredRecommendations() != null ? mlResponse.structuredRecommendations() : Collections.emptyList()
+        ));
+        if (request.assessedAt() != null) {
+            entity.setCreatedAt(request.assessedAt());
+        }
 
         PatientAssessment saved = repository.save(entity);
+        if (alertsCareTeamService != null) {
+            alertsCareTeamService.evaluateAllPatientsInternal();
+        }
         return toResponse(saved);
     }
 
@@ -138,6 +179,628 @@ public class RiskAssessmentService {
         return new DashboardStatsResponse(total, avgScore, high, moderate, low, mlOnline, modelInfo != null ? modelInfo : Collections.emptyMap());
     }
 
+    public ScenarioSimulationResponse simulateScenario(ScenarioRequest request) {
+        PatientAssessment baselineEntity = repository.findById(request.baselineAssessmentId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Baseline assessment not found"));
+        AssessmentResponse baseline = toResponse(baselineEntity);
+
+        String normalizedGender = request.gender().toUpperCase().startsWith("F") ? "F" : "M";
+        MlPredictRequest mlRequest = new MlPredictRequest(
+                request.age(),
+                request.previousVisits(),
+                request.previousInpatients(),
+                request.conditionCount(),
+                request.medicationCount(),
+                request.daysSinceLastVisit(),
+                normalizedGender
+        );
+
+        MlPredictResponse scenarioResponse;
+        try {
+            scenarioResponse = mlRestClient.post()
+                    .uri("/predict")
+                    .body(mlRequest)
+                    .retrieve()
+                    .body(MlPredictResponse.class);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI ML inference service is unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+
+        if (scenarioResponse == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Empty response from ML service");
+        }
+
+        double scoreDiff = round2(scenarioResponse.riskScore() - baseline.riskScore());
+        double pctChange = computePercentChange(baseline.riskScore(), scenarioResponse.riskScore());
+
+        Map<String, MlPredictResponse.RiskDriverDto> baseMap = new LinkedHashMap<>();
+        for (MlPredictResponse.RiskDriverDto d : baseline.riskDrivers()) {
+            baseMap.put(d.feature(), d);
+        }
+
+        List<ScenarioSimulationResponse.FactorShiftDto> reducing = new ArrayList<>();
+        List<ScenarioSimulationResponse.FactorShiftDto> increasing = new ArrayList<>();
+
+        for (MlPredictResponse.RiskDriverDto scenDriver : scenarioResponse.riskDrivers()) {
+            MlPredictResponse.RiskDriverDto baseDriver = baseMap.get(scenDriver.feature());
+            double origVal = baseDriver != null ? baseDriver.value() : 0.0;
+            double origContrib = baseDriver != null ? baseDriver.contribution() : 0.0;
+            double delta = Math.round((scenDriver.contribution() - origContrib) * 10000.0) / 10000.0;
+
+            ScenarioSimulationResponse.FactorShiftDto shift = new ScenarioSimulationResponse.FactorShiftDto(
+                    scenDriver.feature(),
+                    scenDriver.label(),
+                    origVal,
+                    scenDriver.value(),
+                    origContrib,
+                    scenDriver.contribution(),
+                    delta
+            );
+            if (delta < -0.001) {
+                reducing.add(shift);
+            } else if (delta > 0.001) {
+                increasing.add(shift);
+            }
+        }
+
+        reducing.sort(Comparator.comparingDouble(ScenarioSimulationResponse.FactorShiftDto::contributionDelta));
+        increasing.sort(Comparator.comparingDouble(ScenarioSimulationResponse.FactorShiftDto::contributionDelta).reversed());
+
+        String disclaimer = "Note: This is a model-based simulation that shows an estimated change in risk score. "
+                + "It is for planning and discussion only, not a clinical treatment recommendation.";
+
+        return new ScenarioSimulationResponse(
+                baseline,
+                scenarioResponse,
+                scoreDiff,
+                pctChange,
+                reducing,
+                increasing,
+                disclaimer
+        );
+    }
+
+    public RiskTrendResponse getPatientTrend(String patientCode, String patientName) {
+        List<PatientAssessment> records;
+        if (patientCode != null && !patientCode.isBlank()) {
+            records = repository.findByPatientCodeIgnoreCaseOrderByCreatedAtAsc(patientCode.trim());
+        } else if (patientName != null && !patientName.isBlank()) {
+            records = repository.findByPatientNameIgnoreCaseOrderByCreatedAtAsc(patientName.trim());
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Either patientCode or patientName is required");
+        }
+
+        if (records.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No assessments found for patient");
+        }
+
+        return buildTrendResponse(records);
+    }
+
+    public List<RisingRiskAlertDto> getRisingRiskAlerts() {
+        List<PatientAssessment> allAsc = repository.findAllByOrderByCreatedAtAsc();
+        Map<String, List<PatientAssessment>> byPatient = new LinkedHashMap<>();
+        for (PatientAssessment item : allAsc) {
+            String key = item.getPatientCode() != null && !item.getPatientCode().isBlank()
+                    ? item.getPatientCode().trim().toUpperCase()
+                    : item.getPatientName().trim().toLowerCase();
+            byPatient.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
+        }
+
+        List<RisingRiskAlertDto> alerts = new ArrayList<>();
+        for (List<PatientAssessment> history : byPatient.values()) {
+            if (history.size() < 2) {
+                continue;
+            }
+            PatientAssessment prev = history.get(history.size() - 2);
+            PatientAssessment latest = history.get(history.size() - 1);
+            double delta = round2(latest.getRiskScore() - prev.getRiskScore());
+            double pct = computePercentChange(prev.getRiskScore(), latest.getRiskScore());
+            boolean escalatedToHigh = !"HIGH".equalsIgnoreCase(prev.getRiskLevel())
+                    && "HIGH".equalsIgnoreCase(latest.getRiskLevel());
+            boolean significant = delta >= SIGNIFICANT_RISE_DELTA || pct >= SIGNIFICANT_RISE_PCT || escalatedToHigh;
+            if (!significant) {
+                continue;
+            }
+
+            boolean suddenSpike = delta >= SUDDEN_DELTA_THRESHOLD || pct >= SUDDEN_PCT_THRESHOLD
+                    || tierRank(latest.getRiskLevel()) > tierRank(prev.getRiskLevel());
+            String summary = buildAlertSummary(delta, pct, prev.getRiskLevel(), latest.getRiskLevel(), suddenSpike);
+
+            alerts.add(new RisingRiskAlertDto(
+                    latest.getPatientCode(),
+                    latest.getPatientName(),
+                    history.size(),
+                    prev.getRiskScore(),
+                    latest.getRiskScore(),
+                    prev.getRiskLevel(),
+                    latest.getRiskLevel(),
+                    delta,
+                    pct,
+                    suddenSpike,
+                    summary,
+                    latest.getCreatedAt()
+            ));
+        }
+
+        alerts.sort(Comparator.comparingDouble(RisingRiskAlertDto::deltaPoints).reversed());
+        return alerts;
+    }
+
+    private RiskTrendResponse buildTrendResponse(List<PatientAssessment> records) {
+        List<RiskTrendResponse.TrendPointDto> timeline = new ArrayList<>();
+        boolean anySudden = false;
+
+        for (int i = 0; i < records.size(); i++) {
+            PatientAssessment curr = records.get(i);
+            double delta = 0.0;
+            double pct = 0.0;
+            boolean sudden = false;
+            String changeType = "NORMAL";
+
+            if (i > 0) {
+                PatientAssessment prev = records.get(i - 1);
+                delta = round2(curr.getRiskScore() - prev.getRiskScore());
+                pct = computePercentChange(prev.getRiskScore(), curr.getRiskScore());
+                int tierDiff = tierRank(curr.getRiskLevel()) - tierRank(prev.getRiskLevel());
+
+                if (delta >= SUDDEN_DELTA_THRESHOLD || pct >= SUDDEN_PCT_THRESHOLD || tierDiff > 0) {
+                    sudden = true;
+                    changeType = "SPIKE";
+                } else if (delta <= -SUDDEN_DELTA_THRESHOLD || pct <= -SUDDEN_PCT_THRESHOLD || tierDiff < 0) {
+                    sudden = true;
+                    changeType = "DROP";
+                }
+                if (sudden) {
+                    anySudden = true;
+                }
+            }
+
+            timeline.add(new RiskTrendResponse.TrendPointDto(
+                    curr.getId(),
+                    curr.getCreatedAt(),
+                    curr.getRiskScore(),
+                    curr.getRiskProbability(),
+                    curr.getRiskLevel(),
+                    delta,
+                    pct,
+                    sudden,
+                    changeType
+            ));
+        }
+
+        PatientAssessment baseline = records.get(0);
+        PatientAssessment latest = records.get(records.size() - 1);
+        PatientAssessment previous = records.size() >= 2 ? records.get(records.size() - 2) : null;
+
+        double deltaPrev = previous != null ? round2(latest.getRiskScore() - previous.getRiskScore()) : 0.0;
+        double pctPrev = previous != null ? computePercentChange(previous.getRiskScore(), latest.getRiskScore()) : 0.0;
+        double deltaBase = round2(latest.getRiskScore() - baseline.getRiskScore());
+        double pctBase = computePercentChange(baseline.getRiskScore(), latest.getRiskScore());
+
+        String direction;
+        if (records.size() < 2) {
+            direction = "SINGLE_POINT";
+        } else if (deltaPrev > 1.0) {
+            direction = "RISING";
+        } else if (deltaPrev < -1.0) {
+            direction = "FALLING";
+        } else {
+            direction = "STABLE";
+        }
+
+        boolean escalated = previous != null && !"HIGH".equalsIgnoreCase(previous.getRiskLevel())
+                && "HIGH".equalsIgnoreCase(latest.getRiskLevel());
+        boolean significantIncrease = previous != null && (deltaPrev >= SIGNIFICANT_RISE_DELTA
+                || pctPrev >= SIGNIFICANT_RISE_PCT || escalated);
+
+        RiskTrendResponse.TrendPointDto latestPoint = timeline.get(timeline.size() - 1);
+        String alertReason = previous == null
+                ? "Single assessment recorded. Add a follow-up visit to track progression."
+                : buildAlertSummary(deltaPrev, pctPrev, previous.getRiskLevel(), latest.getRiskLevel(), latestPoint.suddenChange());
+
+        List<RiskTrendResponse.ShapComparisonDto> shapComparison = previous != null
+                ? buildShapComparison(previous, latest)
+                : Collections.emptyList();
+
+        return new RiskTrendResponse(
+                latest.getPatientCode(),
+                latest.getPatientName(),
+                records.size(),
+                latest.getRiskScore(),
+                previous != null ? previous.getRiskScore() : null,
+                baseline.getRiskScore(),
+                deltaPrev,
+                pctPrev,
+                deltaBase,
+                pctBase,
+                direction,
+                significantIncrease,
+                anySudden,
+                alertReason,
+                timeline,
+                shapComparison
+        );
+    }
+
+    private List<RiskTrendResponse.ShapComparisonDto> buildShapComparison(
+            PatientAssessment previous,
+            PatientAssessment latest
+    ) {
+        List<MlPredictResponse.RiskDriverDto> prevDrivers = fromJson(
+                previous.getRiskDriversJson(), new TypeReference<>() {}, Collections.emptyList()
+        );
+        List<MlPredictResponse.RiskDriverDto> currDrivers = fromJson(
+                latest.getRiskDriversJson(), new TypeReference<>() {}, Collections.emptyList()
+        );
+
+        Map<String, MlPredictResponse.RiskDriverDto> prevMap = new LinkedHashMap<>();
+        for (MlPredictResponse.RiskDriverDto d : prevDrivers) {
+            prevMap.put(d.feature(), d);
+        }
+
+        List<RiskTrendResponse.ShapComparisonDto> comparisons = new ArrayList<>();
+        for (MlPredictResponse.RiskDriverDto curr : currDrivers) {
+            MlPredictResponse.RiskDriverDto prev = prevMap.get(curr.feature());
+            double prevVal = prev != null ? prev.value() : 0.0;
+            double prevContrib = prev != null ? prev.contribution() : 0.0;
+            double deltaContrib = Math.round((curr.contribution() - prevContrib) * 10000.0) / 10000.0;
+            comparisons.add(new RiskTrendResponse.ShapComparisonDto(
+                    curr.feature(),
+                    curr.label(),
+                    prevVal,
+                    curr.value(),
+                    prevContrib,
+                    curr.contribution(),
+                    deltaContrib
+            ));
+        }
+
+        comparisons.sort(Comparator.comparingDouble(
+                (RiskTrendResponse.ShapComparisonDto c) -> Math.abs(c.contributionDelta())
+        ).reversed());
+        return comparisons;
+    }
+
+    private String buildAlertSummary(
+            double delta,
+            double pct,
+            String prevLevel,
+            String latestLevel,
+            boolean sudden
+    ) {
+        String sign = delta >= 0 ? "+" : "";
+        String pctSign = pct >= 0 ? "+" : "";
+        String prefix = sudden
+                ? (delta >= 0 ? "Sudden risk spike" : "Sudden risk drop")
+                : (delta > 0 ? "Risk increased" : (delta < 0 ? "Risk decreased" : "Risk unchanged"));
+        String tierNote = !prevLevel.equalsIgnoreCase(latestLevel)
+                ? String.format(" • Tier %s -> %s", prevLevel, latestLevel)
+                : "";
+        return String.format("%s (%s%.2f pts, %s%.1f%%)%s", prefix, sign, delta, pctSign, pct, tierNote);
+    }
+
+    private int tierRank(String level) {
+        if ("HIGH".equalsIgnoreCase(level)) return 3;
+        if ("MODERATE".equalsIgnoreCase(level)) return 2;
+        return 1;
+    }
+
+    private double computePercentChange(double previous, double current) {
+        if (Math.abs(previous) < 0.0001) {
+            return current > 0 ? 100.0 : 0.0;
+        }
+        return round2(((current - previous) / previous) * 100.0);
+    }
+
+    private double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    public AssessmentResponse reviewRecommendation(
+            Long assessmentId,
+            String recId,
+            RecommendationReviewRequest request
+    ) {
+        PatientAssessment entity = repository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+
+        List<MlPredictResponse.RiskDriverDto> drivers = fromJson(
+                entity.getRiskDriversJson(), new TypeReference<>() {}, Collections.emptyList()
+        );
+        List<String> legacyRecs = fromJson(
+                entity.getRecommendationsJson(), new TypeReference<>() {}, Collections.emptyList()
+        );
+        List<MlPredictResponse.StructuredRecommendationDto> structured = resolveStructuredRecommendations(
+                entity, drivers, legacyRecs
+        );
+
+        String targetStatus = request.reviewStatus().trim().toUpperCase();
+        String note = request.clinicianNote() != null ? request.clinicianNote().trim() : null;
+        String reviewedAt = "PENDING_REVIEW".equals(targetStatus) ? null : Instant.now().toString();
+
+        boolean matched = false;
+        List<MlPredictResponse.StructuredRecommendationDto> updated = new ArrayList<>();
+        for (MlPredictResponse.StructuredRecommendationDto rec : structured) {
+            if (rec.id().equals(recId)) {
+                matched = true;
+                updated.add(new MlPredictResponse.StructuredRecommendationDto(
+                        rec.id(),
+                        rec.title(),
+                        rec.description(),
+                        rec.priority(),
+                        rec.category(),
+                        rec.triggerFeature(),
+                        rec.triggerShap(),
+                        rec.rationale(),
+                        targetStatus,
+                        reviewedAt,
+                        note
+                ));
+            } else {
+                updated.add(rec);
+            }
+        }
+
+        if (!matched) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recommendation not found: " + recId);
+        }
+
+        entity.setStructuredRecommendationsJson(toJson(updated));
+        PatientAssessment saved = repository.save(entity);
+        if (alertsCareTeamService != null) {
+            alertsCareTeamService.evaluateAllPatientsInternal();
+        }
+        return toResponse(saved);
+    }
+
+    public PatientProfileResponse getPatientProfile(String patientCode) {
+        String code = patientCode.trim().toUpperCase();
+        List<PatientAssessment> asc = repository.findByPatientCodeIgnoreCaseOrderByCreatedAtAsc(code);
+        if (asc.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Patient profile not found: " + code);
+        }
+
+        List<AssessmentResponse> descResponses = new ArrayList<>();
+        for (int i = asc.size() - 1; i >= 0; i--) {
+            descResponses.add(toResponse(asc.get(i)));
+        }
+        AssessmentResponse latest = descResponses.get(0);
+        RiskTrendResponse trend = buildTrendResponse(asc);
+
+        List<PatientCareNote> noteEntities = careNoteRepository != null
+                ? careNoteRepository.findByPatientCodeIgnoreCaseOrderByCreatedAtDesc(code)
+                : Collections.emptyList();
+        List<PatientProfileResponse.CareNoteDto> careNotes = noteEntities.stream()
+                .map(n -> new PatientProfileResponse.CareNoteDto(
+                        n.getId(), n.getPatientCode(), n.getNoteType(), n.getTitle(),
+                        n.getDetails(), n.getDueDate(), n.getStatus(), n.getCreatedAt()
+                ))
+                .toList();
+
+        List<PatientDocument> docEntities = documentRepository != null
+                ? documentRepository.findByPatientCodeIgnoreCaseOrderByUploadedAtDesc(code)
+                : Collections.emptyList();
+        List<PatientProfileResponse.PatientDocumentDto> documents = docEntities.stream()
+                .map(d -> new PatientProfileResponse.PatientDocumentDto(
+                        d.getId(), d.getPatientCode(), d.getDocumentName(), d.getDocumentType(),
+                        d.getSummary(), d.getFileSizeLabel(), d.getUploadedAt()
+                ))
+                .toList();
+
+        List<PatientProfileResponse.ActivityItemDto> activity = new ArrayList<>();
+        for (AssessmentResponse a : descResponses) {
+            activity.add(new PatientProfileResponse.ActivityItemDto(
+                    "assess-" + a.id(),
+                    "ASSESSMENT",
+                    "Risk assessment completed (Score: " + String.format("%.1f", a.riskScore()) + ")",
+                    a.riskLevel() + " risk • " + a.conditionCount() + " conditions • " + a.medicationCount() + " meds",
+                    a.createdAt()
+            ));
+        }
+        for (PatientProfileResponse.CareNoteDto n : careNotes) {
+            activity.add(new PatientProfileResponse.ActivityItemDto(
+                    "note-" + n.id(),
+                    n.noteType(),
+                    n.title(),
+                    "Status: " + n.status() + (n.dueDate() != null && !n.dueDate().isBlank() ? " • Due " + n.dueDate() : ""),
+                    n.createdAt()
+            ));
+        }
+        for (PatientProfileResponse.PatientDocumentDto d : documents) {
+            activity.add(new PatientProfileResponse.ActivityItemDto(
+                    "doc-" + d.id(),
+                    "DOCUMENT",
+                    "Document added: " + d.documentName(),
+                    d.documentType(),
+                    d.uploadedAt()
+            ));
+        }
+        activity.sort(Comparator.comparing(PatientProfileResponse.ActivityItemDto::timestamp).reversed());
+
+        return new PatientProfileResponse(
+                latest.patientCode(),
+                latest.patientName(),
+                latest.age(),
+                latest.gender(),
+                descResponses.size(),
+                latest.previousVisits(),
+                latest.previousInpatients(),
+                latest,
+                descResponses,
+                trend,
+                careNotes,
+                documents,
+                activity.stream().limit(12).toList()
+        );
+    }
+
+    public PatientProfileResponse.CareNoteDto addCareNote(String patientCode, CareNoteRequest request) {
+        String code = patientCode.trim().toUpperCase();
+        PatientCareNote note = new PatientCareNote();
+        note.setPatientCode(code);
+        note.setNoteType(request.noteType().trim().toUpperCase());
+        note.setTitle(request.title().trim());
+        note.setDetails(request.details() != null ? request.details().trim() : "");
+        note.setDueDate(request.dueDate() != null ? request.dueDate().trim() : "");
+        note.setStatus("OPEN");
+        PatientCareNote saved = careNoteRepository.save(note);
+        return new PatientProfileResponse.CareNoteDto(
+                saved.getId(), saved.getPatientCode(), saved.getNoteType(), saved.getTitle(),
+                saved.getDetails(), saved.getDueDate(), saved.getStatus(), saved.getCreatedAt()
+        );
+    }
+
+    public PatientProfileResponse.CareNoteDto toggleCareNoteStatus(String patientCode, Long noteId) {
+        PatientCareNote note = careNoteRepository.findById(noteId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Care note not found"));
+        if (!note.getPatientCode().equalsIgnoreCase(patientCode.trim())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Care note does not belong to patient");
+        }
+        note.setStatus("COMPLETED".equalsIgnoreCase(note.getStatus()) ? "OPEN" : "COMPLETED");
+        PatientCareNote saved = careNoteRepository.save(note);
+        return new PatientProfileResponse.CareNoteDto(
+                saved.getId(), saved.getPatientCode(), saved.getNoteType(), saved.getTitle(),
+                saved.getDetails(), saved.getDueDate(), saved.getStatus(), saved.getCreatedAt()
+        );
+    }
+
+    public void deleteCareNote(String patientCode, Long noteId) {
+        PatientCareNote note = careNoteRepository.findById(noteId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Care note not found"));
+        if (!note.getPatientCode().equalsIgnoreCase(patientCode.trim())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Care note does not belong to patient");
+        }
+        careNoteRepository.deleteById(noteId);
+    }
+
+    public PatientProfileResponse.PatientDocumentDto addDocument(String patientCode, PatientDocumentRequest request) {
+        String code = patientCode.trim().toUpperCase();
+        PatientDocument doc = new PatientDocument();
+        doc.setPatientCode(code);
+        doc.setDocumentName(request.documentName().trim());
+        doc.setDocumentType(request.documentType().trim());
+        doc.setSummary(request.summary() != null ? request.summary().trim() : "");
+        doc.setFileSizeLabel(request.fileSizeLabel() != null && !request.fileSizeLabel().isBlank()
+                ? request.fileSizeLabel().trim()
+                : "Clinical Note");
+        PatientDocument saved = documentRepository.save(doc);
+        return new PatientProfileResponse.PatientDocumentDto(
+                saved.getId(), saved.getPatientCode(), saved.getDocumentName(), saved.getDocumentType(),
+                saved.getSummary(), saved.getFileSizeLabel(), saved.getUploadedAt()
+        );
+    }
+
+    public void deleteDocument(String patientCode, Long docId) {
+        PatientDocument doc = documentRepository.findById(docId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found"));
+        if (!doc.getPatientCode().equalsIgnoreCase(patientCode.trim())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document does not belong to patient");
+        }
+        documentRepository.deleteById(docId);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> getModelMonitoring() {
+        Map<String, Object> mlReport;
+        try {
+            mlReport = mlRestClient.get()
+                    .uri("/model-monitoring")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI ML monitoring service is unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+
+        if (mlReport == null) {
+            mlReport = new LinkedHashMap<>();
+        } else {
+            mlReport = new LinkedHashMap<>(mlReport);
+        }
+
+        List<PatientAssessment> live = repository.findAll();
+        int totalLive = live.size();
+        int missingCount = 0;
+        int outlierCount = 0;
+
+        for (PatientAssessment p : live) {
+            if (p.getAge() == null || p.getGender() == null || p.getPreviousVisits() == null
+                    || p.getConditionCount() == null || p.getMedicationCount() == null
+                    || p.getDaysSinceLastVisit() == null) {
+                missingCount++;
+                continue;
+            }
+            if (p.getAge() < 1 || p.getAge() > 100 || p.getMedicationCount() > 35
+                    || p.getConditionCount() > 18 || p.getDaysSinceLastVisit() > 365) {
+                outlierCount++;
+            }
+        }
+
+        double missingPct = totalLive == 0 ? 0.0 : round2((missingCount * 100.0) / totalLive);
+        double outlierPct = totalLive == 0 ? 0.0 : round2((outlierCount * 100.0) / totalLive);
+        double schemaPct = totalLive == 0 ? 100.0 : round2(((totalLive - missingCount) * 100.0) / totalLive);
+
+        Map<String, Object> baselines = mlReport.get("feature_baselines") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m
+                : Collections.emptyMap();
+
+        List<Map<String, Object>> driftChecks = new ArrayList<>();
+        int driftedCount = 0;
+        if (totalLive > 0 && !baselines.isEmpty()) {
+            Map<String, Double> liveMeans = new LinkedHashMap<>();
+            liveMeans.put("AGE", live.stream().filter(a -> a.getAge() != null).mapToDouble(PatientAssessment::getAge).average().orElse(0.0));
+            liveMeans.put("MEDICATION_COUNT", live.stream().filter(a -> a.getMedicationCount() != null).mapToDouble(PatientAssessment::getMedicationCount).average().orElse(0.0));
+            liveMeans.put("CONDITION_COUNT", live.stream().filter(a -> a.getConditionCount() != null).mapToDouble(PatientAssessment::getConditionCount).average().orElse(0.0));
+            liveMeans.put("PREVIOUS_VISITS", live.stream().filter(a -> a.getPreviousVisits() != null).mapToDouble(PatientAssessment::getPreviousVisits).average().orElse(0.0));
+            liveMeans.put("DAYS_SINCE_LAST_VISIT", live.stream().filter(a -> a.getDaysSinceLastVisit() != null).mapToDouble(PatientAssessment::getDaysSinceLastVisit).average().orElse(0.0));
+
+            for (Map.Entry<String, Double> entry : liveMeans.entrySet()) {
+                Object baseObj = baselines.get(entry.getKey());
+                if (baseObj instanceof Map<?, ?> baseMap) {
+                    double trainMean = ((Number) baseMap.get("mean")).doubleValue();
+                    double trainStd = ((Number) baseMap.get("std")).doubleValue();
+                    double liveMean = round2(entry.getValue());
+                    double zShift = round2(Math.abs(liveMean - trainMean) / Math.max(trainStd, 0.001));
+                    boolean drifted = totalLive >= 3 && zShift > 1.5;
+                    if (drifted) {
+                        driftedCount++;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("feature", entry.getKey());
+                    row.put("trainMean", round2(trainMean));
+                    row.put("liveMean", liveMean);
+                    row.put("zShift", zShift);
+                    row.put("status", drifted ? "DRIFT_DETECTED" : "STABLE");
+                    driftChecks.add(row);
+                }
+            }
+        }
+
+        double healthScore = Math.max(0.0, Math.min(100.0,
+                round2(100.0 - (missingPct * 2.0) - (outlierPct * 1.5) - (driftedCount * 4.0))));
+
+        Map<String, Object> dataQuality = new LinkedHashMap<>();
+        dataQuality.put("healthScore", healthScore);
+        dataQuality.put("healthStatus", healthScore >= 85.0 ? "Good" : (healthScore >= 60.0 ? "Fair" : "Attention"));
+        dataQuality.put("totalLiveRecords", totalLive);
+        dataQuality.put("missingValuesPct", missingPct);
+        dataQuality.put("outliersPct", outlierPct);
+        dataQuality.put("schemaConsistencyPct", schemaPct);
+        dataQuality.put("driftedFeaturesCount", driftedCount);
+        dataQuality.put("driftChecks", driftChecks);
+
+        mlReport.put("live_data_quality", dataQuality);
+        return mlReport;
+    }
+
     private AssessmentResponse toResponse(PatientAssessment entity) {
         List<MlPredictResponse.RiskDriverDto> drivers = fromJson(
                 entity.getRiskDriversJson(),
@@ -148,6 +811,9 @@ public class RiskAssessmentService {
                 entity.getRecommendationsJson(),
                 new TypeReference<>() {},
                 Collections.emptyList()
+        );
+        List<MlPredictResponse.StructuredRecommendationDto> structured = resolveStructuredRecommendations(
+                entity, drivers, recs
         );
         return new AssessmentResponse(
                 entity.getId(),
@@ -166,9 +832,68 @@ public class RiskAssessmentService {
                 entity.getRiskLevel(),
                 drivers,
                 recs,
+                structured,
                 entity.getModelName(),
                 entity.getCreatedAt()
         );
+    }
+
+    private List<MlPredictResponse.StructuredRecommendationDto> resolveStructuredRecommendations(
+            PatientAssessment entity,
+            List<MlPredictResponse.RiskDriverDto> drivers,
+            List<String> legacyRecs
+    ) {
+        List<MlPredictResponse.StructuredRecommendationDto> stored = fromJson(
+                entity.getStructuredRecommendationsJson(),
+                new TypeReference<>() {},
+                Collections.emptyList()
+        );
+        if (!stored.isEmpty()) {
+            return stored;
+        }
+        MlPredictResponse.RiskDriverDto topDriver = drivers.isEmpty() ? null : drivers.get(0);
+        String topFeat = topDriver != null ? topDriver.feature() : "AGE";
+        double topShap = topDriver != null ? topDriver.contribution() : 0.0;
+        String defaultPriority = "HIGH".equalsIgnoreCase(entity.getRiskLevel())
+                ? "HIGH"
+                : ("MODERATE".equalsIgnoreCase(entity.getRiskLevel()) ? "MEDIUM" : "LOW");
+
+        List<MlPredictResponse.StructuredRecommendationDto> synthesized = new ArrayList<>();
+        for (int i = 0; i < legacyRecs.size(); i++) {
+            String text = legacyRecs.get(i);
+            synthesized.add(new MlPredictResponse.StructuredRecommendationDto(
+                    "rec-legacy-" + (i + 1),
+                    inferLegacyTitle(text),
+                    text,
+                    i == 0 ? defaultPriority : "MEDIUM",
+                    inferLegacyCategory(text),
+                    topFeat,
+                    topShap,
+                    "Mapped from historical assessment drivers.",
+                    "PENDING_REVIEW",
+                    null,
+                    null
+            ));
+        }
+        return synthesized;
+    }
+
+    private String inferLegacyTitle(String text) {
+        String lower = text.toLowerCase();
+        if (lower.contains("medication")) return "Medication Review";
+        if (lower.contains("condition")) return "Chronic Condition Management";
+        if (lower.contains("inpatient") || lower.contains("admission")) return "Admission & Utilization Review";
+        if (lower.contains("gap") || lower.contains("outreach") || lower.contains("check-in")) return "Schedule Follow-up Visit";
+        return "Preventive & Lifestyle Guidance";
+    }
+
+    private String inferLegacyCategory(String text) {
+        String lower = text.toLowerCase();
+        if (lower.contains("medication")) return "MEDICATION";
+        if (lower.contains("condition")) return "CONDITIONS";
+        if (lower.contains("inpatient") || lower.contains("admission")) return "UTILIZATION";
+        if (lower.contains("gap") || lower.contains("outreach") || lower.contains("check-in")) return "FOLLOW_UP";
+        return "PREVENTIVE";
     }
 
     private String toJson(Object value) {

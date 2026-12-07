@@ -1,0 +1,20 @@
+{
+  "training_rows": 16000,
+  "test_rows": 4000,
+  "total_dataset_rows": 20000,
+  "test_accuracy": 0.959,
+  "test_roc_auc": 0.9943,
+  "test_f1": 0.9692,
+  "test_brier_score": 0.029,
+  "cv_5fold_roc_auc_mean": 0.9941,
+  "feature_importances": {
+    "AGE": 3233,
+    "PREVIOUS_VISITS": 1370,
+    "PREVIOUS_INPATIENTS": 976,
+    "CONDITION_COUNT": 977,
+    "MEDICATION_COUNT": 1695,
+    "DAYS_SINCE_LAST_VISIT": 3109,
+    "GENDER_F": 170,
+    "GENDER_M": 64
+  }
+}

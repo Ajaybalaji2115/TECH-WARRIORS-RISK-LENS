@@ -1,6 +1,7 @@
 package com.risklens.dto;
 
 import jakarta.validation.constraints.*;
+import java.time.Instant;
 
 public record AssessmentRequest(
         @NotBlank(message = "Patient name is required")
@@ -42,7 +43,22 @@ public record AssessmentRequest(
         @NotNull
         @Min(0)
         @Max(3650)
-        Integer daysSinceLastVisit
-) {
-}
+        Integer daysSinceLastVisit,
 
+        Instant assessedAt
+) {
+    public AssessmentRequest(
+            String patientName,
+            String patientCode,
+            Double age,
+            String gender,
+            Integer previousVisits,
+            Integer previousInpatients,
+            Integer conditionCount,
+            Integer medicationCount,
+            Integer daysSinceLastVisit
+    ) {
+        this(patientName, patientCode, age, gender, previousVisits, previousInpatients,
+                conditionCount, medicationCount, daysSinceLastVisit, null);
+    }
+}

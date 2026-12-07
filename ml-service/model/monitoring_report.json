@@ -1,0 +1,268 @@
+{
+  "active_model": {
+    "version": "v2.0 (20k Clinical Cohort)",
+    "model_type": "LGBMClassifier",
+    "n_estimators": 400,
+    "train_rows": 16000,
+    "test_rows": 4000
+  },
+  "metrics": {
+    "accuracy": 0.959,
+    "precision": 0.9681,
+    "recall": 0.9703,
+    "f1_score": 0.9692,
+    "roc_auc": 0.9943,
+    "pr_auc": 0.9972,
+    "brier_score": 0.029,
+    "ece": 0.01,
+    "cv_5fold_accuracy": 0.9597
+  },
+  "cv_folds": [
+    {
+      "label": "Fold 1",
+      "accuracy": 0.9606
+    },
+    {
+      "label": "Fold 2",
+      "accuracy": 0.9609
+    },
+    {
+      "label": "Fold 3",
+      "accuracy": 0.96
+    },
+    {
+      "label": "Fold 4",
+      "accuracy": 0.9619
+    },
+    {
+      "label": "Fold 5",
+      "accuracy": 0.955
+    }
+  ],
+  "calibration_curve": [
+    {
+      "bin": "0-10%",
+      "predicted_prob": 0.0084,
+      "actual_prob": 0.0149,
+      "count": 1141
+    },
+    {
+      "bin": "10-20%",
+      "predicted_prob": 0.1493,
+      "actual_prob": 0.1714,
+      "count": 70
+    },
+    {
+      "bin": "20-30%",
+      "predicted_prob": 0.2419,
+      "actual_prob": 0.2857,
+      "count": 49
+    },
+    {
+      "bin": "30-40%",
+      "predicted_prob": 0.3538,
+      "actual_prob": 0.4706,
+      "count": 34
+    },
+    {
+      "bin": "40-50%",
+      "predicted_prob": 0.4549,
+      "actual_prob": 0.5263,
+      "count": 38
+    },
+    {
+      "bin": "50-60%",
+      "predicted_prob": 0.5556,
+      "actual_prob": 0.5405,
+      "count": 37
+    },
+    {
+      "bin": "60-70%",
+      "predicted_prob": 0.6629,
+      "actual_prob": 0.5152,
+      "count": 33
+    },
+    {
+      "bin": "70-80%",
+      "predicted_prob": 0.7444,
+      "actual_prob": 0.7333,
+      "count": 45
+    },
+    {
+      "bin": "80-90%",
+      "predicted_prob": 0.8558,
+      "actual_prob": 0.7701,
+      "count": 87
+    },
+    {
+      "bin": "90-100%",
+      "predicted_prob": 0.9954,
+      "actual_prob": 0.9919,
+      "count": 2466
+    }
+  ],
+  "fairness_subgroups": [
+    {
+      "count": 617,
+      "positive_rate": 0.1183,
+      "selection_rate": 0.1053,
+      "accuracy": 0.9773,
+      "precision": 0.9538,
+      "recall": 0.8493,
+      "tpr": 0.8493,
+      "fpr": 0.0055,
+      "f1_score": 0.8986,
+      "mean_pred_prob": 0.1085,
+      "axis": "Age Group",
+      "group": "18\u201334"
+    },
+    {
+      "count": 2318,
+      "positive_rate": 0.67,
+      "selection_rate": 0.6743,
+      "accuracy": 0.9405,
+      "precision": 0.9527,
+      "recall": 0.9588,
+      "tpr": 0.9588,
+      "fpr": 0.0967,
+      "f1_score": 0.9557,
+      "mean_pred_prob": 0.6723,
+      "axis": "Age Group",
+      "group": "35\u201364"
+    },
+    {
+      "count": 1065,
+      "positive_rate": 0.9728,
+      "selection_rate": 0.9765,
+      "accuracy": 0.9887,
+      "precision": 0.9923,
+      "recall": 0.9961,
+      "tpr": 0.9961,
+      "fpr": 0.2759,
+      "f1_score": 0.9942,
+      "mean_pred_prob": 0.9774,
+      "axis": "Age Group",
+      "group": "65+"
+    },
+    {
+      "count": 2035,
+      "positive_rate": 0.6762,
+      "selection_rate": 0.6845,
+      "accuracy": 0.9582,
+      "precision": 0.9634,
+      "recall": 0.9753,
+      "tpr": 0.9753,
+      "fpr": 0.0774,
+      "f1_score": 0.9693,
+      "mean_pred_prob": 0.6812,
+      "axis": "Gender",
+      "group": "Female"
+    },
+    {
+      "count": 1965,
+      "positive_rate": 0.6545,
+      "selection_rate": 0.6489,
+      "accuracy": 0.9598,
+      "precision": 0.9733,
+      "recall": 0.965,
+      "tpr": 0.965,
+      "fpr": 0.0501,
+      "f1_score": 0.9692,
+      "mean_pred_prob": 0.6514,
+      "axis": "Gender",
+      "group": "Male"
+    }
+  ],
+  "fairness_summary": {
+    "age_accuracy_gap": 0.0482,
+    "age_tpr_gap": 0.1468,
+    "age_fpr_gap": 0.2704,
+    "gender_accuracy_gap": 0.0016,
+    "gender_tpr_gap": 0.0103,
+    "gender_fpr_gap": 0.0273,
+    "gender_demographic_parity_diff": 0.0356,
+    "disparity_alert": true
+  },
+  "version_history": [
+    {
+      "version": "v1.0 (Colab Baseline)",
+      "dataset_size": "~90 rows",
+      "accuracy": 0.7212,
+      "precision": 0.8668,
+      "recall": 0.6867,
+      "f1_score": 0.7663,
+      "roc_auc": 0.8363,
+      "pr_auc": 0.9087
+    },
+    {
+      "version": "v2.0 (20k Clinical Cohort)",
+      "dataset_size": "20,000 rows",
+      "accuracy": 0.959,
+      "precision": 0.9681,
+      "recall": 0.9703,
+      "f1_score": 0.9692,
+      "roc_auc": 0.9943,
+      "pr_auc": 0.9972
+    }
+  ],
+  "feature_importances": {
+    "AGE": 3233,
+    "PREVIOUS_VISITS": 1370,
+    "PREVIOUS_INPATIENTS": 976,
+    "CONDITION_COUNT": 977,
+    "MEDICATION_COUNT": 1695,
+    "DAYS_SINCE_LAST_VISIT": 3109,
+    "GENDER_F": 170,
+    "GENDER_M": 64
+  },
+  "feature_baselines": {
+    "AGE": {
+      "mean": 53.1006,
+      "std": 17.3611,
+      "min": 18.0,
+      "max": 92.0
+    },
+    "PREVIOUS_VISITS": {
+      "mean": 4.8524,
+      "std": 3.2747,
+      "min": 1.0,
+      "max": 24.0
+    },
+    "PREVIOUS_INPATIENTS": {
+      "mean": 0.9992,
+      "std": 1.0808,
+      "min": 0.0,
+      "max": 5.0
+    },
+    "CONDITION_COUNT": {
+      "mean": 3.6271,
+      "std": 2.4238,
+      "min": 0.0,
+      "max": 17.0
+    },
+    "MEDICATION_COUNT": {
+      "mean": 6.1404,
+      "std": 4.4943,
+      "min": 0.0,
+      "max": 30.0
+    },
+    "DAYS_SINCE_LAST_VISIT": {
+      "mean": 91.3399,
+      "std": 95.1202,
+      "min": 0.0,
+      "max": 339.0
+    },
+    "GENDER_F": {
+      "mean": 0.4971,
+      "std": 0.5,
+      "min": 0.0,
+      "max": 1.0
+    },
+    "GENDER_M": {
+      "mean": 0.5029,
+      "std": 0.5,
+      "min": 0.0,
+      "max": 1.0
+    }
+  }
+}

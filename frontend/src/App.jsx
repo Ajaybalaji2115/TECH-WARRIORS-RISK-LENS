@@ -2,22 +2,45 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  BarChart2,
+  Bell,
   BrainCircuit,
+  ChevronDown,
   ClipboardList,
   Database,
+  FlaskConical,
   HeartPulse,
+  LayoutDashboard,
+  LineChart,
+  Menu,
   Search,
   ShieldAlert,
   Sparkles,
+  Stethoscope,
   Trash2,
+  UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import {
   deleteAssessment,
   fetchAssessments,
+  fetchCareTeamOverview,
+  fetchPatientTrend,
+  fetchRisingAlerts,
   fetchStats,
+  markAllNotificationsRead,
+  markNotificationRead,
   predictRisk,
 } from './api/risklensApi';
+import AlertsCareTeamsPanel from './components/AlertsCareTeamsPanel';
+import PatientProfile360 from './components/PatientProfile360';
+import ModelMonitoringDashboard from './components/ModelMonitoringDashboard';
+import RiskTrendPanel from './components/RiskTrendPanel';
+import RecommendationsPanel from './components/RecommendationsPanel';
+import SplashLoader3D from './components/SplashLoader3D';
+import VisualizationsPanel from './components/VisualizationsPanel';
+import WhatIfSimulator from './components/WhatIfSimulator';
 import './App.css';
 
 const INITIAL_FORM = {
@@ -30,6 +53,7 @@ const INITIAL_FORM = {
   conditionCount: 3,
   medicationCount: 5,
   daysSinceLastVisit: 45,
+  assessedDate: '',
 };
 
 const PRESETS = [
@@ -142,19 +166,82 @@ export default function App() {
   });
   const [backendOnline, setBackendOnline] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [allAssessments, setAllAssessments] = useState([]);
+  const [selectedPatientCode, setSelectedPatientCode] = useState('');
+  const [patientTrend, setPatientTrend] = useState(null);
+  const [risingAlerts, setRisingAlerts] = useState([]);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [alertCounts, setAlertCounts] = useState({ activeAlertsCount: 0, unreadNotificationsCount: 0 });
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifItems, setNotifItems] = useState([]);
+  const [notifAlerts, setNotifAlerts] = useState([]);
 
-  async function loadDashboard(query = searchQuery) {
+  async function loadPatientTrend(patientCode) {
+    if (!patientCode) {
+      setPatientTrend(null);
+      return;
+    }
+    setTrendLoading(true);
     try {
-      const [statsData, listData] = await Promise.all([
+      const data = await fetchPatientTrend({ patientCode });
+      setPatientTrend(data);
+    } catch {
+      setPatientTrend(null);
+    } finally {
+      setTrendLoading(false);
+    }
+  }
+
+  async function loadDashboard(query = searchQuery, preferredPatientCode = null) {
+    try {
+      const [statsData, listData, alertsData, fullList, careOverview] = await Promise.all([
         fetchStats(),
         fetchAssessments(query),
+        fetchRisingAlerts(),
+        query ? fetchAssessments('') : Promise.resolve(null),
+        fetchCareTeamOverview().catch(() => null),
       ]);
+      if (careOverview?.kpis) {
+        setAlertCounts({
+          activeAlertsCount: careOverview.kpis.activeAlertsCount ?? 0,
+          unreadNotificationsCount: careOverview.kpis.unreadNotificationsCount ?? 0,
+        });
+        setNotifItems(careOverview.notifications || []);
+        setNotifAlerts((careOverview.alerts || []).filter((a) => a.status !== 'RESOLVED'));
+      }
+      const masterList = fullList || listData;
       setStats(statsData);
       setAssessments(listData);
+      setAllAssessments(masterList);
+      setRisingAlerts(alertsData);
       setBackendOnline(true);
       setError('');
+
       if (!activeResult && listData.length > 0) {
         setActiveResult(listData[0]);
+      }
+
+      const targetCode =
+        preferredPatientCode ||
+        selectedPatientCode ||
+        alertsData[0]?.patientCode ||
+        masterList[0]?.patientCode ||
+        '';
+
+      if (targetCode && masterList.some((a) => a.patientCode === targetCode)) {
+        setSelectedPatientCode(targetCode);
+        await loadPatientTrend(targetCode);
+      } else if (masterList.length > 0) {
+        const fallbackCode = masterList[0].patientCode;
+        setSelectedPatientCode(fallbackCode);
+        await loadPatientTrend(fallbackCode);
+      } else {
+        setSelectedPatientCode('');
+        setPatientTrend(null);
       }
     } catch (err) {
       setBackendOnline(false);
@@ -162,6 +249,8 @@ export default function App() {
         err.message ||
           'Unable to reach Spring Boot backend on http://localhost:8080.'
       );
+    } finally {
+      setInitialLoaded(true);
     }
   }
 
@@ -178,7 +267,7 @@ export default function App() {
   }
 
   function applyPreset(preset) {
-    setForm(preset.data);
+    setForm({ ...preset.data, assessedDate: form.assessedDate || '' });
     setError('');
   }
 
@@ -188,17 +277,22 @@ export default function App() {
     setError('');
     try {
       const payload = {
-        ...form,
+        patientName: form.patientName,
+        patientCode: form.patientCode,
         age: Number(form.age),
+        gender: form.gender,
         previousVisits: Number(form.previousVisits),
         previousInpatients: Number(form.previousInpatients),
         conditionCount: Number(form.conditionCount),
         medicationCount: Number(form.medicationCount),
         daysSinceLastVisit: Number(form.daysSinceLastVisit),
+        assessedAt: form.assessedDate
+          ? `${form.assessedDate}T10:00:00Z`
+          : null,
       };
       const saved = await predictRisk(payload);
       setActiveResult(saved);
-      await loadDashboard(searchQuery);
+      await loadDashboard(searchQuery, saved.patientCode);
     } catch (err) {
       setError(err.message || 'Prediction request failed.');
     } finally {
@@ -237,93 +331,448 @@ export default function App() {
       )
     : 1;
 
+  const uniquePatients = Object.values(
+    allAssessments.reduce((acc, item) => {
+      if (!acc[item.patientCode]) {
+        acc[item.patientCode] = {
+          patientCode: item.patientCode,
+          patientName: item.patientName,
+          count: 0,
+        };
+      }
+      acc[item.patientCode].count += 1;
+      return acc;
+    }, {})
+  );
+
+  function handleSelectPatientCode(code) {
+    setSelectedPatientCode(code);
+    loadPatientTrend(code);
+    const latestForPatient = allAssessments.find((a) => a.patientCode === code);
+    if (latestForPatient) {
+      setActiveResult(latestForPatient);
+    }
+  }
+
+  function handleSelectAssessmentById(id) {
+    const found = allAssessments.find((a) => a.id === id);
+    if (found) {
+      setActiveResult(found);
+      if (found.patientCode !== selectedPatientCode) {
+        setSelectedPatientCode(found.patientCode);
+        loadPatientTrend(found.patientCode);
+      }
+    }
+  }
+
+  const pendingReviewsCount = (activeResult?.structuredRecommendations || []).filter(
+    (r) => r.review_status === 'PENDING_REVIEW'
+  ).length;
+
+  const NAV_ITEMS = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'calculator', label: 'Patient Assessment', icon: ClipboardList },
+    { id: 'visualizations', label: 'Visualizations', icon: BarChart2 },
+    {
+      id: 'trend',
+      label: 'Risk Trend',
+      icon: LineChart,
+      badge: risingAlerts.length > 0 ? risingAlerts.length : null,
+      badgeTone: 'danger',
+    },
+    { id: 'whatif', label: 'What-if Simulator', icon: FlaskConical },
+    {
+      id: 'recommendations',
+      label: 'Recommendations',
+      icon: Stethoscope,
+      badge: pendingReviewsCount > 0 ? pendingReviewsCount : null,
+      badgeTone: 'teal',
+    },
+    {
+      id: 'alerts',
+      label: 'Alerts & Care Teams',
+      icon: Bell,
+      badge: alertCounts.activeAlertsCount > 0 ? alertCounts.activeAlertsCount : null,
+      badgeTone: 'danger',
+    },
+    { id: 'profile', label: 'Patient Profiles', icon: UserCheck },
+    { id: 'monitoring', label: 'Model & Fairness', icon: BrainCircuit },
+    { id: 'history', label: 'Assessment History', icon: Database },
+  ];
+
+  const VIEW_TITLES = {
+    dashboard: {
+      title: 'Clinical Risk Dashboard',
+      sub: 'Overview of patient risk scores, active alerts, and LightGBM visualizations.',
+    },
+    calculator: {
+      title: 'Patient Clinical Assessment',
+      sub: 'Score a patient using your Colab-trained LightGBM model and save to MySQL.',
+    },
+    visualizations: {
+      title: 'Visualizations',
+      sub: 'Clean clinical gauges, Score vs 100 breakdown, and prediction flow.',
+    },
+    trend: {
+      title: 'Patient Risk Trend Monitoring',
+      sub: 'Track longitudinal score progression, sudden spikes, and SHAP shifts.',
+    },
+    whatif: {
+      title: 'What-if Scenario Simulator',
+      sub: 'Simulate input changes against FastAPI LightGBM without altering saved records.',
+    },
+    recommendations: {
+      title: 'Intelligent Recommendation Engine',
+      sub: 'SHAP-driven clinical follow-up actions with clinician review & approval.',
+    },
+    alerts: {
+      title: 'Alerts & Care Team Assignment',
+      sub: 'Early warning alerts, doctor/nurse/care manager assignment, notifications, and audit trail.',
+    },
+    profile: {
+      title: 'Patient 360° Profile',
+      sub: 'Comprehensive view of patient history, risk trends, care plans, and recommendations.',
+    },
+    monitoring: {
+      title: 'Model Performance & Fairness',
+      sub: 'Accuracy, precision, recall, F1, ROC-AUC, PR-AUC, calibration, equity, and drift monitoring.',
+    },
+    history: {
+      title: 'Patient Assessment History',
+      sub: 'Click any patient row to open their full Patient 360° Profile.',
+    },
+  };
+
+  const currentMeta = VIEW_TITLES[activeTab] || VIEW_TITLES.dashboard;
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <HeartPulse size={24} />
+    <div className="dashboard-layout">
+      {showSplash && (
+        <SplashLoader3D
+          ready={initialLoaded}
+          onFinish={() => setShowSplash(false)}
+        />
+      )}
+
+      {mobileMenuOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`}>
+        <div className="sidebar-top">
+          <div className="brand">
+            <div className="brand-icon">
+              <HeartPulse size={22} />
+            </div>
+            <div>
+              <h1>RiskLens</h1>
+              <p>Healthcare Risk Platform</p>
+            </div>
           </div>
-          <div>
-            <h1>RiskLens</h1>
-            <p>Healthcare Risk Score Calculation Platform</p>
-          </div>
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation"
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        <div className="status-pills">
-          <span className="status-pill">
+        <nav className="sidebar-nav" aria-label="Primary navigation">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`sidebar-link ${isActive ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+              >
+                <span className="sidebar-link-left">
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </span>
+                {item.badge !== null && item.badge !== undefined && (
+                  <span className={`sidebar-badge ${item.badgeTone || ''}`}>
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-status-title">System Status</div>
+          <div className="sidebar-status-item">
             <span className={`dot ${backendOnline ? 'online' : 'offline'}`} />
-            Spring Boot + MySQL
-          </span>
-          <span className="status-pill">
+            <span>Spring Boot + MySQL</span>
+          </div>
+          <div className="sidebar-status-item">
             <span
               className={`dot ${stats.mlServiceOnline ? 'online' : 'offline'}`}
             />
-            FastAPI ML ({stats.modelInfo?.model_type || 'LightGBM'})
-          </span>
+            <span>FastAPI ({stats.modelInfo?.model_type || 'LightGBM'})</span>
+          </div>
         </div>
-      </header>
+      </aside>
 
-      <main className="main-container">
-        {error && (
-          <div className="alert-banner">
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <section className="kpi-grid">
-          <div className="kpi-card">
+      <div className="dashboard-content">
+        <header className="dash-topbar">
+          <div className="dash-topbar-left">
+            <button
+              type="button"
+              className="menu-toggle-btn"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation"
+            >
+              <Menu size={20} />
+            </button>
             <div>
-              <div className="kpi-label">Total Assessments</div>
-              <div className="kpi-value">{stats.totalAssessments}</div>
-              <div className="kpi-sub">Stored in MySQL</div>
-            </div>
-            <div className="kpi-icon">
-              <Users size={20} />
+              <h2 className="dash-page-title">{currentMeta.title}</h2>
+              <p className="dash-page-sub">{currentMeta.sub}</p>
             </div>
           </div>
 
-          <div className="kpi-card">
-            <div>
-              <div className="kpi-label">Average Risk Score</div>
-              <div className="kpi-value">{stats.averageRiskScore}</div>
-              <div className="kpi-sub">Scale 0 – 100</div>
-            </div>
-            <div className="kpi-icon">
-              <Activity size={20} />
-            </div>
-          </div>
+          <div className="dash-topbar-right">
+            <div className="notif-dropdown-anchor">
+              <button
+                type="button"
+                className={`notif-bell-btn ${notifOpen ? 'open' : ''}`}
+                title="Toggle Notification Centre"
+                aria-expanded={notifOpen}
+                onClick={async () => {
+                  const next = !notifOpen;
+                  setNotifOpen(next);
+                  if (next) {
+                    const ov = await fetchCareTeamOverview().catch(() => null);
+                    if (ov) {
+                      setNotifItems(ov.notifications || []);
+                      setNotifAlerts((ov.alerts || []).filter((a) => a.status !== 'RESOLVED'));
+                      if (ov.kpis) {
+                        setAlertCounts({
+                          activeAlertsCount: ov.kpis.activeAlertsCount ?? 0,
+                          unreadNotificationsCount: ov.kpis.unreadNotificationsCount ?? 0,
+                        });
+                      }
+                    }
+                  }
+                }}
+              >
+                <Bell size={17} />
+                <ChevronDown
+                  size={14}
+                  className={`notif-chevron ${notifOpen ? 'rotated' : ''}`}
+                />
+                {(alertCounts.activeAlertsCount > 0 || alertCounts.unreadNotificationsCount > 0) && (
+                  <span className="notif-bell-count">
+                    {alertCounts.activeAlertsCount + alertCounts.unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
 
-          <div className="kpi-card">
-            <div>
-              <div className="kpi-label">High Risk Flagged</div>
-              <div className="kpi-value">{stats.highRiskCount}</div>
-              <div className="kpi-sub">
-                {stats.moderateRiskCount} Moderate • {stats.lowRiskCount} Low
+              {notifOpen && (
+                <>
+                  <div
+                    className="notif-clickaway"
+                    onClick={() => setNotifOpen(false)}
+                  />
+                  <div className="notif-drawer-panel" role="menu">
+                    <div className="notif-drawer-head">
+                      <div>
+                        <strong>Notifications &amp; Alerts</strong>
+                        <span>
+                          {notifAlerts.length} active alerts • {alertCounts.unreadNotificationsCount} unread
+                        </span>
+                      </div>
+                      {alertCounts.unreadNotificationsCount > 0 && (
+                        <button
+                          type="button"
+                          className="notif-markall-btn"
+                          onClick={async () => {
+                            await markAllNotificationsRead().catch(() => null);
+                            await loadDashboard(searchQuery);
+                          }}
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="notif-drawer-body">
+                      {notifAlerts.length === 0 && notifItems.length === 0 ? (
+                        <div className="notif-empty">
+                          No active alerts or notifications right now.
+                        </div>
+                      ) : (
+                        <>
+                          {notifAlerts.slice(0, 4).map((al) => (
+                            <button
+                              key={`al-${al.id}`}
+                              type="button"
+                              className="notif-drawer-item"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                setSelectedPatientCode(al.patientCode);
+                                loadPatientTrend(al.patientCode);
+                                const found = allAssessments.find(
+                                  (a) => a.patientCode === al.patientCode
+                                );
+                                if (found) setActiveResult(found);
+                                setActiveTab('profile');
+                              }}
+                            >
+                              <div className="notif-item-top">
+                                <span className={`risk-badge ${al.severity === 'HIGH' ? 'HIGH' : 'MODERATE'}`}>
+                                  {al.severity}
+                                </span>
+                                <strong>{al.patientName}</strong>
+                                <span className="field-tag">{al.status}</span>
+                              </div>
+                              <div className="notif-item-msg">{al.reason}</div>
+                            </button>
+                          ))}
+
+                          {notifItems.slice(0, 5).map((n) => (
+                            <div
+                              key={`nf-${n.id}`}
+                              className={`notif-drawer-item ${n.deliveryStatus === 'SENT' ? 'unread' : ''}`}
+                            >
+                              <div className="notif-item-top">
+                                <strong>{n.recipientName}</strong>
+                                <span className="field-tag">{n.recipientRole}</span>
+                                {n.deliveryStatus === 'SENT' && (
+                                  <button
+                                    type="button"
+                                    className="notif-read-pill"
+                                    onClick={async () => {
+                                      await markNotificationRead(n.id).catch(() => null);
+                                      await loadDashboard(searchQuery);
+                                    }}
+                                  >
+                                    Mark read
+                                  </button>
+                                )}
+                              </div>
+                              <div className="notif-item-msg">{n.message}</div>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="notif-drawer-foot">
+                      <button
+                        type="button"
+                        className="new-assess-btn"
+                        style={{ width: '100%', justifyContent: 'center' }}
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setActiveTab('alerts');
+                        }}
+                      >
+                        Open Alerts &amp; Care Teams →
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            {activeResult && (
+              <div className="active-patient-chip">
+                <span>Active:</span>
+                <strong>{activeResult.patientName}</strong>
+                <span className={`risk-badge ${activeResult.riskLevel}`}>
+                  {activeResult.riskScore.toFixed(1)}
+                </span>
               </div>
-            </div>
-            <div className="kpi-icon">
-              <ShieldAlert size={20} />
-            </div>
+            )}
+            <button
+              type="button"
+              className="new-assess-btn"
+              onClick={() => setActiveTab('calculator')}
+            >
+              <Sparkles size={15} />
+              New Assessment
+            </button>
           </div>
+        </header>
 
-          <div className="kpi-card">
-            <div>
-              <div className="kpi-label">Base Colab Model</div>
-              <div className="kpi-value">
-                {stats.modelInfo?.n_estimators || 100} Trees
-              </div>
-              <div className="kpi-sub">
-                {stats.modelInfo?.features?.length || 8} Clinical Features
-              </div>
+        <main className="main-container dash-main">
+          {error && (
+            <div className="alert-banner">
+              <AlertCircle size={18} />
+              <span>{error}</span>
             </div>
-            <div className="kpi-icon">
-              <BrainCircuit size={20} />
-            </div>
-          </div>
-        </section>
+          )}
 
+          {activeTab === 'dashboard' && (
+            <>
+              <section className="kpi-grid">
+                <div className="kpi-card">
+                  <div>
+                    <div className="kpi-label">Total Assessments</div>
+                    <div className="kpi-value">{stats.totalAssessments}</div>
+                    <div className="kpi-sub">Stored in MySQL</div>
+                  </div>
+                  <div className="kpi-icon">
+                    <Users size={20} />
+                  </div>
+                </div>
+
+                <div className="kpi-card">
+                  <div>
+                    <div className="kpi-label">Average Risk Score</div>
+                    <div className="kpi-value">{stats.averageRiskScore}</div>
+                    <div className="kpi-sub">Scale 0 – 100</div>
+                  </div>
+                  <div className="kpi-icon">
+                    <Activity size={20} />
+                  </div>
+                </div>
+
+                <div className="kpi-card">
+                  <div>
+                    <div className="kpi-label">High Risk Flagged</div>
+                    <div className="kpi-value">{stats.highRiskCount}</div>
+                    <div className="kpi-sub">
+                      {stats.moderateRiskCount} Moderate • {stats.lowRiskCount} Low
+                    </div>
+                  </div>
+                  <div className="kpi-icon">
+                    <ShieldAlert size={20} />
+                  </div>
+                </div>
+
+                <div className="kpi-card">
+                  <div>
+                    <div className="kpi-label">Base Colab Model</div>
+                    <div className="kpi-value">
+                      {stats.modelInfo?.n_estimators || 100} Trees
+                    </div>
+                    <div className="kpi-sub">
+                      {stats.modelInfo?.features?.length || 8} Clinical Features
+                    </div>
+                  </div>
+                  <div className="kpi-icon">
+                    <BrainCircuit size={20} />
+                  </div>
+                </div>
+              </section>
+
+              <VisualizationsPanel assessment={activeResult} />
+            </>
+          )}
+
+          {activeTab === 'calculator' && (
         <section className="workspace-grid">
           <div className="card">
             <div className="card-header">
@@ -466,7 +915,7 @@ export default function App() {
                   />
                 </div>
 
-                <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <div className="field">
                   <label>
                     Days Since Last Visit{' '}
                     <span className="field-tag">DAYS_SINCE_LAST_VISIT</span>
@@ -479,6 +928,18 @@ export default function App() {
                     value={form.daysSinceLastVisit}
                     onChange={handleChange}
                     required
+                  />
+                </div>
+
+                <div className="field">
+                  <label>
+                    Assessment Date <span className="field-tag">OPTIONAL</span>
+                  </label>
+                  <input
+                    type="date"
+                    name="assessedDate"
+                    value={form.assessedDate}
+                    onChange={handleChange}
                   />
                 </div>
               </div>
@@ -600,11 +1061,137 @@ export default function App() {
                     <li key={idx}>{rec}</li>
                   ))}
                 </ul>
+
+                <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    onClick={() => setActiveTab('whatif')}
+                  >
+                    <FlaskConical size={15} />
+                    Simulate What-if Scenario
+                  </button>
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    onClick={() => setActiveTab('recommendations')}
+                  >
+                    <Sparkles size={15} />
+                    Open Recommendation Engine
+                  </button>
+                </div>
               </>
             )}
           </div>
         </section>
+        )}
 
+        {activeTab === 'visualizations' && (
+          <VisualizationsPanel assessment={activeResult} />
+        )}
+
+        {activeTab === 'trend' && (
+        <RiskTrendPanel
+          patients={uniquePatients}
+          selectedPatientCode={selectedPatientCode}
+          onSelectPatientCode={handleSelectPatientCode}
+          trend={patientTrend}
+          risingAlerts={risingAlerts}
+          loading={trendLoading}
+          selectedAssessmentId={activeResult?.id}
+          onSelectAssessmentId={handleSelectAssessmentById}
+        />
+        )}
+
+        {activeTab === 'whatif' && (
+        <WhatIfSimulator
+          assessments={allAssessments}
+          selectedAssessment={activeResult}
+          onSelectAssessment={(item) => {
+            setActiveResult(item);
+            if (item.patientCode !== selectedPatientCode) {
+              setSelectedPatientCode(item.patientCode);
+              loadPatientTrend(item.patientCode);
+            }
+          }}
+        />
+        )}
+
+        {activeTab === 'recommendations' && (
+        <RecommendationsPanel
+          assessments={allAssessments}
+          selectedAssessment={activeResult}
+          onSelectAssessment={(item) => {
+            setActiveResult(item);
+            if (item.patientCode !== selectedPatientCode) {
+              setSelectedPatientCode(item.patientCode);
+              loadPatientTrend(item.patientCode);
+            }
+          }}
+          onAssessmentUpdated={(updated) => {
+            setActiveResult(updated);
+            setAssessments((prev) =>
+              prev.map((a) => (a.id === updated.id ? updated : a))
+            );
+            setAllAssessments((prev) =>
+              prev.map((a) => (a.id === updated.id ? updated : a))
+            );
+          }}
+        />
+        )}
+
+        {activeTab === 'alerts' && (
+        <AlertsCareTeamsPanel
+          onOpenPatientProfile={(code) => {
+            setSelectedPatientCode(code);
+            loadPatientTrend(code);
+            const found = allAssessments.find((a) => a.patientCode === code);
+            if (found) setActiveResult(found);
+            setActiveTab('profile');
+          }}
+          onOverviewChanged={(ov) => {
+            if (ov?.kpis) {
+              setAlertCounts({
+                activeAlertsCount: ov.kpis.activeAlertsCount ?? 0,
+                unreadNotificationsCount: ov.kpis.unreadNotificationsCount ?? 0,
+              });
+            }
+          }}
+        />
+        )}
+
+        {activeTab === 'profile' && (
+        <PatientProfile360
+          patients={uniquePatients}
+          patientCode={selectedPatientCode || uniquePatients[0]?.patientCode || ''}
+          onSelectPatientCode={(code) => handleSelectPatientCode(code)}
+          onBackToPatients={() => setActiveTab('history')}
+          onNewAssessmentForPatient={(prof) => {
+            setForm((prev) => ({
+              ...prev,
+              patientName: prof.patientName,
+              patientCode: prof.patientCode,
+              age: prof.age,
+              gender: prof.gender,
+            }));
+            setActiveTab('calculator');
+          }}
+          onInspectAssessment={(item) => {
+            setActiveResult(item);
+            setActiveTab('calculator');
+          }}
+          onOpenRecommendations={(item) => {
+            setActiveResult(item);
+            setActiveTab('recommendations');
+          }}
+        />
+        )}
+
+        {activeTab === 'monitoring' && <ModelMonitoringDashboard />}
+
+        {(activeTab === 'dashboard' || activeTab === 'history') && (
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">
@@ -660,11 +1247,16 @@ export default function App() {
                       className={
                         activeResult?.id === row.id ? 'selected-row' : ''
                       }
-                      onClick={() => setActiveResult(row)}
+                      onClick={() => {
+                        setActiveResult(row);
+                        setSelectedPatientCode(row.patientCode);
+                        loadPatientTrend(row.patientCode);
+                        setActiveTab('profile');
+                      }}
                     >
                       <td>
                         <strong>{row.patientName}</strong>
-                        <div className="field-tag">{row.patientCode}</div>
+                        <div className="field-tag">{row.patientCode} • View 360° →</div>
                       </td>
                       <td>
                         {row.age} / {row.gender}
@@ -700,7 +1292,9 @@ export default function App() {
             </table>
           </div>
         </section>
-      </main>
+        )}
+        </main>
+      </div>
     </div>
   );
 }

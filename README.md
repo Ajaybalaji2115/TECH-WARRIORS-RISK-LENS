@@ -1,6 +1,19 @@
 # TECH-WARRIORS-RISK-LENS
 
-**RiskLens** is a full-stack **Healthcare Risk Score Calculation** platform built around a Google Colab-trained **LightGBM** model (`risklens_model.pkl`). It connects a **React** clinical dashboard, a **Spring Boot** REST API, a **FastAPI** ML inference microservice, and a **MySQL 8** database.
+**RiskLens** is a full-stack **Clinical Healthcare Risk Score & Proactive Care Management Platform** powered by a **LightGBM** (`LGBMClassifier`) model with **TreeSHAP** explainability. It connects a **React** clinical dashboard, a **Spring Boot** REST API, a **FastAPI** ML microservice, and a **MySQL 8** database.
+
+---
+
+## Key Capabilities
+
+- **3D Concentric-Ring Intro Splash** (`SplashLoader3D.jsx`) transitioning smoothly into the clinical dashboard.
+- **Clinical Risk Assessment & Visualizations**: Real-time `0–100` risk scoring, `Clinical gauges`, `Score vs 100` donut breakdown, `Clinical Score` bar, and 4-step prediction pipeline.
+- **Patient Risk Trend Monitoring**: Longitudinal SVG line chart, point & percentage change (`vs Previous` and `vs Baseline`), sudden spike/drop detection, and **Previous vs Current SHAP Contribution** comparison.
+- **What-if Scenario Simulator**: Interactive sliders to test hypothetical clinical inputs via FastAPI LightGBM without modifying saved patient records, including reducing/increasing factor shifts and planning-only clinical disclaimers.
+- **Intelligent Clinical Recommendation Engine**: Python rule-based knowledge base driven by LightGBM TreeSHAP contributions, with clinician **Approve / Defer / Reset** status persisted in MySQL.
+- **Patient 360° Profile**: Dedicated multi-tab patient view (`Overview`, `Assessments`, `Medical History`, `Medications`, `Care Plan`, `Documents`) launched directly by clicking any patient in Assessment History.
+- **Early Warning Alerts & Care Team Assignment**: Configurable thresholds (`High Risk >= 65`, `Escalation >= +12 pts`, `Missed Follow-up >= 90d`), multi-patient assignment to **Doctor / Nurse / Care Manager** (`Assign & Notify`), **Notification Bell & Drawer**, care plan task creation, and full assignment audit trail.
+- **Model Performance & Fairness Dashboard**: Held-out test evaluation (`Accuracy`, `Precision`, `Recall`, `F1-Score`, `ROC-AUC`, `PR-AUC`, `Calibration Curve / ECE / Brier`), demographic fairness across Age Groups & Gender, `v1.0` vs `v2.0` model comparison, and live MySQL data quality & drift monitoring.
 
 ---
 
@@ -11,7 +24,7 @@
 | **Frontend** | React 18, Vite 5, Lucide React | `5173` |
 | **Backend API** | Java 21, Spring Boot 3.3.4 (Web, Data JPA, Validation, `RestClient`) | `8080` |
 | **ML Microservice** | Python 3.13, FastAPI, Uvicorn, LightGBM 4.7.0, scikit-learn, joblib, pandas | `8000` |
-| **Database** | MySQL 8.0 (`risklens_db.patient_assessments`) | `3306` |
+| **Database** | MySQL 8.0 (`risklens_db` — 8 tables auto-managed via Hibernate JPA) | `3306` |
 
 ---
 
@@ -31,72 +44,48 @@
 
 ```mermaid
 flowchart LR
-    U["Clinician / User<br/>Browser UI"] -->|"1. Submit Patient Form<br/>(POST /api/assessments/predict)"| R["React + Vite Frontend<br/>localhost:5173"]
+    U["Clinician / Admin<br/>Browser UI"] -->|"1. Clinical Form / What-if / Assign"| R["React + Vite Dashboard<br/>localhost:5173"]
     R -->|"2. Vite /api Proxy"| SB["Spring Boot Backend<br/>localhost:8080"]
-    SB -->|"3. Validate & Forward<br/>(POST /predict)"| FA["FastAPI ML Service<br/>localhost:8000"]
-    FA -->|"4. Load & Score"| LGBM[("risklens_model.pkl<br/>LightGBM + TreeSHAP")]
-    LGBM -->|"5. Score (0-100), Tier,<br/>Drivers & Recommendations"| FA
+    SB -->|"3. Score & Explain<br/>(POST /predict)"| FA["FastAPI ML Service<br/>localhost:8000"]
+    FA -->|"4. LightGBM + TreeSHAP<br/>+ Rules Engine"| LGBM[("risklens_model.pkl<br/>400 Trees • 20k Cohort")]
+    LGBM -->|"5. Score, SHAP Drivers<br/>& Recommendations"| FA
     FA -->|"6. JSON Prediction"| SB
-    SB -->|"7. Persist Record"| DB[("MySQL 8<br/>risklens_db")]
-    DB -->|"8. Saved Entity"| SB
-    SB -->|"9. AssessmentResponse JSON"| R
-    R -->|"10. Render Gauge, Drivers<br/>& History Table"| U
-```
-
-### End-to-End Request Sequence
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant User as React UI (:5173)
-    participant API as Spring Boot (:8080)
-    participant ML as FastAPI (:8000)
-    participant DB as MySQL (:3306)
-
-    User->>API: POST /api/assessments/predict (patient + 7 clinical inputs)
-    API->>API: Validate DTO & normalize gender (F/M)
-    API->>ML: POST /predict (snake_case clinical payload)
-    ML->>ML: Encode GENDER_F/GENDER_M & run LGBMClassifier.predict_proba()
-    ML->>ML: Compute TreeSHAP contributions via booster_.predict(pred_contrib=True)
-    ML-->>API: risk_score, risk_probability, risk_level, risk_drivers, recommendations
-    API->>DB: INSERT INTO patient_assessments (...)
-    DB-->>API: Saved row with ID & timestamp
-    API-->>User: HTTP 201 Created (AssessmentResponse)
+    SB -->|"7. Persist & Trigger Alerts"| DB[("MySQL 8<br/>risklens_db")]
+    DB -->|"8. Assessments, Alerts,<br/>Care Teams & Audit"| SB
+    SB -->|"9. REST Response"| R
 ```
 
 ---
 
 ## ML Model Architecture (`risklens_model.pkl`)
 
-The model was trained in Google Colab and saved as a `joblib` dictionary containing:
-- `model`: `LGBMClassifier` (`boosting_type='gbdt'`, `objective='binary'`, `n_estimators=100`, `max_depth=4`, `num_leaves=15`, `learning_rate=0.05`)
-- `features`: 8 ordered input features (`AGE`, `PREVIOUS_VISITS`, `PREVIOUS_INPATIENTS`, `CONDITION_COUNT`, `MEDICATION_COUNT`, `DAYS_SINCE_LAST_VISIT`, `GENDER_F`, `GENDER_M`)
+Initially built in Google Colab (`risklens_model_colab_backup.pkl`) and retrained via [ml-service/train_model.py](ml-service/train_model.py) on a **20,000-row clinically calibrated cohort** (`16,000` train / `4,000` held-out test) preserving the exact 8-feature schema:
+- `model`: `LGBMClassifier` (`boosting_type='gbdt'`, `objective='binary'`, `n_estimators=400`, `max_depth=6`, `num_leaves=31`, `learning_rate=0.04`)
+- `features`: `AGE`, `PREVIOUS_VISITS`, `PREVIOUS_INPATIENTS`, `CONDITION_COUNT`, `MEDICATION_COUNT`, `DAYS_SINCE_LAST_VISIT`, `GENDER_F`, `GENDER_M`
 
-```mermaid
-flowchart TD
-    IN["Patient Inputs<br/>Age, Gender, Visits, Inpatients,<br/>Conditions, Meds, Days Gap"] --> ENC["Feature Vector (8 Columns)<br/>One-Hot Encode Gender → GENDER_F, GENDER_M"]
-    ENC --> TREES["LightGBM Ensemble<br/>100 Decision Trees (max_depth=4, num_leaves=15)"]
-    TREES --> SIG["Sum Leaf Log-Odds → Sigmoid<br/>p = predict_proba(X)[1]"]
-    TREES --> SHAP["TreeSHAP Attribution<br/>booster_.predict(X, pred_contrib=True)"]
-    SIG --> SCORE["Risk Score = round(p × 100, 2)"]
-    SCORE --> TIER{"Risk Tier Classification"}
-    TIER -->|"< 35"| LOW["LOW RISK"]
-    TIER -->|"35 to < 65"| MOD["MODERATE RISK"]
-    TIER -->|">= 65"| HIGH["HIGH RISK"]
-    SHAP --> UI["Per-Patient Top Drivers<br/>(+ Increases Risk / - Decreases Risk)"]
-```
+### Held-Out Test Performance (4,000 Patients)
+
+| Metric | Value |
+| :--- | :--- |
+| **Test Accuracy** | **95.90%** |
+| **Precision** | **96.81%** |
+| **Recall** | **97.03%** |
+| **F1-Score** | **96.92%** |
+| **ROC-AUC** | **0.9943** (`5-Fold CV: 0.9941 ± 0.0003`) |
+| **PR-AUC** | **0.9972** |
+| **Brier Score / ECE** | **0.0290** / **1.00%** |
 
 ### Trained Feature Importances (Tree Split Counts)
 
 | Rank | Feature | Split Count | Description |
 | :---: | :--- | :---: | :--- |
-| 1 | `DAYS_SINCE_LAST_VISIT` | `89` | Days elapsed since the last clinical encounter |
-| 2 | `AGE` | `43` | Patient age in years |
-| 3 | `MEDICATION_COUNT` | `35` | Number of active medications |
-| 4 | `CONDITION_COUNT` | `11` | Number of documented active conditions |
-| 5 | `PREVIOUS_VISITS` | `6` | Total prior clinical visits |
-| 6 | `PREVIOUS_INPATIENTS` | `0` | Prior inpatient admissions (accepted in schema) |
-| 7 | `GENDER_F` / `GENDER_M` | `0` | One-hot encoded gender flags (accepted in schema) |
+| 1 | `AGE` | `3,233` | Patient age in years |
+| 2 | `DAYS_SINCE_LAST_VISIT` | `3,109` | Days elapsed since the last clinical encounter |
+| 3 | `MEDICATION_COUNT` | `1,695` | Number of active medications |
+| 4 | `PREVIOUS_VISITS` | `1,370` | Total prior clinical visits |
+| 5 | `CONDITION_COUNT` | `977` | Number of documented active conditions |
+| 6 | `PREVIOUS_INPATIENTS` | `976` | Prior inpatient hospital admissions |
+| 7 | `GENDER_F` / `GENDER_M` | `170` / `64` | One-hot encoded gender flags |
 
 ---
 
@@ -104,21 +93,38 @@ flowchart TD
 
 ```text
 Jatayu/
-├── ml-service/                 # FastAPI ML inference service (Port 8000)
-│   ├── model/risklens_model.pkl
-│   ├── main.py
-│   ├── test_main.py
-│   └── requirements.txt
-├── backend/                    # Spring Boot REST API + JPA + MySQL (Port 8080)
+├── ml-service/                         # FastAPI ML inference & monitoring service (Port 8000)
+│   ├── data/risklens_training_10k.csv  # 20,000-row clinical training & test cohort
+│   ├── model/
+│   │   ├── risklens_model.pkl          # Active 400-tree LightGBM model bundle
+│   │   ├── risklens_model_colab_backup.pkl
+│   │   ├── model_metrics.json
+│   │   └── monitoring_report.json
+│   ├── main.py                         # FastAPI endpoints (/health, /model-info, /predict, /model-monitoring)
+│   ├── recommendations_engine.py       # SHAP-driven clinical recommendation rules engine
+│   ├── train_model.py                  # Reproducible 20k LightGBM training pipeline
+│   ├── evaluate_monitoring.py          # Calibration, PR-AUC, and demographic fairness evaluator
+│   └── test_main.py
+├── backend/                            # Spring Boot 3.3.4 REST API + JPA + MySQL (Port 8080)
 │   ├── pom.xml
-│   └── src/
-│       ├── main/java/com/risklens/
-│       └── main/resources/application.properties
-├── frontend/                   # React + Vite dashboard (Port 5173)
-│   ├── package.json
-│   ├── vite.config.js
-│   └── src/
-├── start-all.ps1               # Launches all 3 services in PowerShell windows
+│   └── src/main/java/com/risklens/
+│       ├── controller/                 # RiskAssessmentController & AlertsCareTeamController
+│       ├── service/                    # Scoring, Trend, Simulator, 360 Profile, Alerts & Drift
+│       ├── model/                      # PatientAssessment, CareUser, RiskAlert, CareTeamAssignment, etc.
+│       ├── repository/
+│       └── dto/
+├── frontend/                           # React 18 + Vite 5 Clinical Dashboard (Port 5173)
+│   └── src/components/
+│       ├── SplashLoader3D.jsx          # 3D concentric-ring loading screen
+│       ├── VisualizationsPanel.jsx     # Clinical gauges, Score vs 100 donut & flow pipeline
+│       ├── RiskTrendPanel.jsx          # Longitudinal chart & Previous vs Current SHAP comparison
+│       ├── WhatIfSimulator.jsx         # Interactive slider-based What-if comparison
+│       ├── RecommendationsPanel.jsx    # Prioritized recommendations with clinician approval
+│       ├── PatientProfile360.jsx       # Full 6-tab Patient 360° Profile
+│       ├── AlertsCareTeamsPanel.jsx    # Early warning alerts & Assign & Notify workflow
+│       └── ModelMonitoringDashboard.jsx# Performance, calibration, fairness & data drift dashboard
+├── docs/diagrams/                      # Architecture diagram PNGs
+├── start-all.ps1                       # Launches all 3 services in PowerShell windows
 └── README.md
 ```
 
@@ -140,14 +146,9 @@ pip install -r requirements.txt
 python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Verify ML service:
-- Health check: `http://127.0.0.1:8000/health`
-- Model metadata: `http://127.0.0.1:8000/model-info`
-- Swagger docs: `http://127.0.0.1:8000/docs`
-
 ### 2. Run the Backend API (Spring Boot + MySQL — Port `8080`)
 
-Set your MySQL credentials (Spring Boot automatically creates `risklens_db` and the `patient_assessments` table on startup):
+Set your MySQL credentials (Spring Boot automatically creates `risklens_db` and all tables on startup):
 
 ```powershell
 cd backend
@@ -155,13 +156,6 @@ $env:MYSQL_USER = "root"
 $env:MYSQL_PASSWORD = "<your_mysql_password>"
 mvn spring-boot:run
 ```
-
-Backend endpoints:
-- `POST /api/assessments/predict` — Score patient via FastAPI and save to MySQL
-- `GET /api/assessments` — List saved assessments (optional `?q=` search)
-- `GET /api/assessments/{id}` — Get assessment details
-- `DELETE /api/assessments/{id}` — Delete assessment
-- `GET /api/stats` — Dashboard KPIs & ML model status
 
 ### 3. Run the Frontend (React + Vite — Port `5173`)
 
@@ -184,22 +178,12 @@ Open **`http://localhost:5173`** in your browser.
 ## Verification & Tests
 
 ```powershell
-# ML service tests
+# ML service & recommendation engine tests
 python -m pytest ml-service/test_main.py -v
 
-# Spring Boot controller tests
+# Spring Boot controller, trend, simulator, profile & care team tests
 mvn -f backend/pom.xml test
 
 # React production build
 npm --prefix frontend run build
 ```
-
----
-
-## Sample Test Profiles
-
-| Profile | Age | Gender | Visits | Inpatients | Conditions | Meds | Days Gap | Expected Score & Tier |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Low Risk** | `48` | `M` | `5` | `0` | `3` | `4` | `90` | **24.76** (`LOW`) |
-| **Moderate Risk** | `26` | `F` | `1` | `0` | `0` | `0` | `300` | **40.44** (`MODERATE`) |
-| **High Risk** | `72` | `M` | `16` | `3` | `10` | `18` | `7` | **73.80** (`HIGH`) |

@@ -41,3 +41,142 @@ export async function fetchStats() {
   return handleResponse(res);
 }
 
+export async function fetchPatientTrend({ patientCode, patientName }) {
+  const qs = patientCode
+    ? `patientCode=${encodeURIComponent(patientCode)}`
+    : `patientName=${encodeURIComponent(patientName)}`;
+  const res = await fetch(`${API_BASE}/assessments/trend?${qs}`);
+  return handleResponse(res);
+}
+
+export async function fetchRisingAlerts() {
+  const res = await fetch(`${API_BASE}/assessments/alerts/rising`);
+  return handleResponse(res);
+}
+
+export async function simulateScenario(payload) {
+  const res = await fetch(`${API_BASE}/assessments/simulate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function reviewRecommendation(assessmentId, recId, payload) {
+  const res = await fetch(
+    `${API_BASE}/assessments/${assessmentId}/recommendations/${encodeURIComponent(recId)}/review`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function fetchPatientProfile(patientCode) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/profile`
+  );
+  return handleResponse(res);
+}
+
+export async function addCareNote(patientCode, payload) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function toggleCareNote(patientCode, noteId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}/toggle`,
+    { method: 'PATCH' }
+  );
+  return handleResponse(res);
+}
+
+export async function deleteCareNote(patientCode, noteId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}`,
+    { method: 'DELETE' }
+  );
+  return handleResponse(res);
+}
+
+export async function addPatientDocument(patientCode, payload) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function deletePatientDocument(patientCode, docId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents/${docId}`,
+    { method: 'DELETE' }
+  );
+  return handleResponse(res);
+}
+
+export async function fetchModelMonitoring() {
+  const res = await fetch(`${API_BASE}/model/monitoring`);
+  return handleResponse(res);
+}
+
+export async function fetchCareTeamOverview() {
+  const res = await fetch(`${API_BASE}/care-teams/overview`);
+  return handleResponse(res);
+}
+
+export async function evaluateAlertsWithThresholds(payload) {
+  const res = await fetch(`${API_BASE}/care-teams/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function assignCareTeam(payload) {
+  const res = await fetch(`${API_BASE}/care-teams/assign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function updateAlertStatus(alertId, payload) {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function markNotificationRead(id) {
+  const res = await fetch(`${API_BASE}/notifications/${id}/read`, {
+    method: 'PATCH',
+  });
+  return handleResponse(res);
+}
+
+export async function markAllNotificationsRead() {
+  const res = await fetch(`${API_BASE}/notifications/read-all`, {
+    method: 'POST',
+  });
+  return handleResponse(res);
+}
