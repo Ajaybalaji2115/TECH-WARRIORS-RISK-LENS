@@ -1,4 +1,4 @@
-# TECH-WARRIORS-RISK-LENS
+# RiskLens---Jatayu
 
 **RiskLens** is a full-stack **Clinical Healthcare Risk Score & Proactive Care Management Platform** powered by a **LightGBM** (`LGBMClassifier`) model with **TreeSHAP** explainability. It connects a **React** clinical dashboard, a **Spring Boot** REST API, a **FastAPI** ML microservice, and a **MySQL 8** database.
 
