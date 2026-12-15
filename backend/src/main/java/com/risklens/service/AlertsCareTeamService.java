@@ -61,30 +61,65 @@ public class AlertsCareTeamService {
     public void seedDefaultStaffIfEmpty() {
         if (userRepository.count() == 0) {
             List<CareUser> defaults = List.of(
-                    createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health"),
-                    createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health"),
-                    createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health"),
-                    createStaff("Nurse Divya R", "NURSE", "Chronic Care Monitoring", "divya.r@risklens.health"),
-                    createStaff("Nurse Vikram N", "NURSE", "Outpatient Triage", "vikram.n@risklens.health"),
-                    createStaff("Arun P", "CARE_MANAGER", "Care Coordination", "arun.p@risklens.health"),
-                    createStaff("Sneha M", "CARE_MANAGER", "Discharge Follow-up", "sneha.m@risklens.health")
+                    createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance, RBAC permissions, and escalation thresholds.", null),
+                    createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health", 14, "AVAILABLE", "Senior cardiologist specializing in heart failure readmission prevention and polypharmacy review.", null),
+                    createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health", 11, "AVAILABLE", "Internal medicine physician managing multi-morbid chronic care and complex discharges.", null),
+                    createStaff("Nurse Divya R", "NURSE", "Chronic Care Monitoring", "divya.r@risklens.health", 9, "AVAILABLE", "Lead chronic care nurse coordinator focused on post-discharge vitals, adherence, and early triage.", null),
+                    createStaff("Nurse Vikram N", "NURSE", "Outpatient Triage", "vikram.n@risklens.health", 7, "ON_ROUNDS", "Outpatient triage specialist handling high-risk follow-ups and rapid patient outreach.", null),
+                    createStaff("Arun P", "CARE_MANAGER", "Care Coordination", "arun.p@risklens.health", 10, "AVAILABLE", "Care manager orchestrating multidisciplinary care plans, social support, and timely visits.", null),
+                    createStaff("Sneha M", "CARE_MANAGER", "Discharge Follow-up", "sneha.m@risklens.health", 8, "AVAILABLE", "Transition-of-care coordinator ensuring seamless 7-day post-hospitalization follow-ups.", null),
+                    createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042"),
+                    createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088")
             );
             userRepository.saveAll(defaults);
             return;
         }
-        // Ensure at least one ADMIN user exists for RBAC directory
+
+        // Backfill rich professional metadata on existing seeded users if missing
+        List<CareUser> all = userRepository.findAll();
+        boolean changed = false;
+        for (CareUser u : all) {
+            if (u.getExperienceYears() == null) {
+                u.setExperienceYears("DOCTOR".equals(u.getRole()) ? 12 : ("NURSE".equals(u.getRole()) ? 8 : 9));
+                changed = true;
+            }
+            if (u.getAvailabilityStatus() == null || u.getAvailabilityStatus().isBlank()) {
+                u.setAvailabilityStatus("AVAILABLE");
+                changed = true;
+            }
+            if (u.getBio() == null || u.getBio().isBlank()) {
+                u.setBio("RiskLens clinical specialist in " + (u.getSpecialty() != null ? u.getSpecialty() : "Patient Care") + ".");
+                changed = true;
+            }
+        }
+        if (changed) {
+            userRepository.saveAll(all);
+        }
+
         if (userRepository.findByRoleOrderByFullNameAsc("ADMIN").isEmpty()) {
-            userRepository.save(createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health"));
+            userRepository.save(createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance and RBAC.", null));
+        }
+        if (userRepository.findByRoleOrderByFullNameAsc("PATIENT").isEmpty()) {
+            userRepository.save(createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042"));
+            userRepository.save(createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088"));
         }
     }
 
-    private CareUser createStaff(String name, String role, String specialty, String email) {
+    private CareUser createStaff(String name, String role, String specialty, String email, int expYears, String availability, String bio, String patientCode) {
         CareUser u = new CareUser();
         u.setFullName(name);
         u.setRole(role);
         u.setSpecialty(specialty);
         u.setEmail(email);
+        u.setExperienceYears(expYears);
+        u.setAvailabilityStatus(availability);
+        u.setBio(bio);
+        u.setPatientCode(patientCode);
         return u;
+    }
+
+    private CareUser createPatientUser(String name, String email, String patientCode) {
+        return createStaff(name, "PATIENT", "Patient Portal", email, 0, "AVAILABLE", "Registered RiskLens patient.", patientCode);
     }
 
     public CareTeamOverviewResponse getOverview() {

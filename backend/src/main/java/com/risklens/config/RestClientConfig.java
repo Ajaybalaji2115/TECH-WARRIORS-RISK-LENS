@@ -13,7 +13,7 @@ public class RestClientConfig {
     public RestClient mlRestClient(@Value("${risklens.ml.base-url}") String mlBaseUrl) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
-        factory.setReadTimeout(10000);
+        factory.setReadTimeout(30000);
         return RestClient.builder()
                 .baseUrl(mlBaseUrl)
                 .requestFactory(factory)

@@ -1,141 +1,169 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
-async function handleResponse(res) {
-  if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const fieldMsg = data.fields ? Object.values(data.fields).join(', ') : '';
-    const fallback =
-      res.status >= 500 && !data.error
-        ? `Backend service unreachable (HTTP ${res.status}). Ensure FastAPI (:8000) and Spring Boot + MySQL (:8080) are running.`
-        : `Request failed (${res.status})`;
-    throw new Error(data.error || fieldMsg || fallback);
-  }
-  return data;
-}
-
-export async function predictRisk(payload) {
-  const res = await fetch(`${API_BASE}/assessments/predict`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return handleResponse(res);
-}
-
-export async function fetchAssessments(query = '') {
-  const params = query ? `?q=${encodeURIComponent(query)}` : '';
-  const res = await fetch(`${API_BASE}/assessments${params}`);
-  return handleResponse(res);
-}
-
-export async function deleteAssessment(id) {
-  const res = await fetch(`${API_BASE}/assessments/${id}`, {
-    method: 'DELETE',
-  });
-  return handleResponse(res);
-}
-
-export async function fetchStats() {
-  const res = await fetch(`${API_BASE}/stats`);
-  return handleResponse(res);
-}
-
-export async function fetchPatientTrend({ patientCode, patientName }) {
-  const qs = patientCode
-    ? `patientCode=${encodeURIComponent(patientCode)}`
-    : `patientName=${encodeURIComponent(patientName)}`;
-  const res = await fetch(`${API_BASE}/assessments/trend?${qs}`);
-  return handleResponse(res);
-}
-
-export async function fetchRisingAlerts() {
-  const res = await fetch(`${API_BASE}/assessments/alerts/rising`);
-  return handleResponse(res);
-}
-
-export async function simulateScenario(payload) {
-  const res = await fetch(`${API_BASE}/assessments/simulate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  return handleResponse(res);
-}
-
-export async function reviewRecommendation(assessmentId, recId, payload) {
-  const res = await fetch(
-    `${API_BASE}/assessments/${assessmentId}/recommendations/${encodeURIComponent(recId)}/review`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }
-  );
-  return handleResponse(res);
-}
-
-export async function fetchPatientProfile(patientCode) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/profile`
-  );
-  return handleResponse(res);
-}
-
-export async function addCareNote(patientCode, payload) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }
-  );
-  return handleResponse(res);
-}
-
-export async function toggleCareNote(patientCode, noteId) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}/toggle`,
-    { method: 'PATCH' }
-  );
-  return handleResponse(res);
-}
-
-export async function deleteCareNote(patientCode, noteId) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}`,
-    { method: 'DELETE' }
-  );
-  return handleResponse(res);
-}
-
-export async function addPatientDocument(patientCode, payload) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }
-  );
-  return handleResponse(res);
-}
-
-export async function deletePatientDocument(patientCode, docId) {
-  const res = await fetch(
-    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents/${docId}`,
-    { method: 'DELETE' }
-  );
-  return handleResponse(res);
-}
-
-export async function fetchModelMonitoring() {
-  const res = await fetch(`${API_BASE}/model/monitoring`);
-  return handleResponse(res);
-}
-
 const RBAC_STORAGE_KEY = 'risklens_rbac_actor';
+
+export const DEFAULT_ROLE_PERMISSIONS = {
+  ADMIN: {
+    VIEW_OVERVIEW: true,
+    ASSESSMENT_CREATE: true,
+    ASSESSMENT_DELETE: true,
+    SCENARIO_SIMULATE: true,
+    RECOMMENDATION_REVIEW: true,
+    PATIENT_CARE_WRITE: true,
+    PATIENT_RECORD_DELETE: true,
+    MODEL_MONITORING_VIEW: true,
+    CHAT_QUERY: true,
+    CHAT_HISTORY_MANAGE: true,
+    ALERT_ACKNOWLEDGE: true,
+    ALERT_RESOLVE: true,
+    CARE_TEAM_ASSIGN: true,
+    ALERT_THRESHOLDS: true,
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: true,
+    PATIENT_SELECTION_CREATE: true,
+    SELECTION_RESPOND: true,
+  },
+  DOCTOR: {
+    VIEW_OVERVIEW: true,
+    ASSESSMENT_CREATE: true,
+    ASSESSMENT_DELETE: false,
+    SCENARIO_SIMULATE: true,
+    RECOMMENDATION_REVIEW: true,
+    PATIENT_CARE_WRITE: true,
+    PATIENT_RECORD_DELETE: true,
+    MODEL_MONITORING_VIEW: true,
+    CHAT_QUERY: true,
+    CHAT_HISTORY_MANAGE: true,
+    ALERT_ACKNOWLEDGE: true,
+    ALERT_RESOLVE: true,
+    CARE_TEAM_ASSIGN: false,
+    ALERT_THRESHOLDS: false,
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: false,
+    PATIENT_SELECTION_CREATE: false,
+    SELECTION_RESPOND: true,
+  },
+  CARE_MANAGER: {
+    VIEW_OVERVIEW: true,
+    ASSESSMENT_CREATE: true,
+    ASSESSMENT_DELETE: false,
+    SCENARIO_SIMULATE: true,
+    RECOMMENDATION_REVIEW: false,
+    PATIENT_CARE_WRITE: true,
+    PATIENT_RECORD_DELETE: false,
+    MODEL_MONITORING_VIEW: false,
+    CHAT_QUERY: true,
+    CHAT_HISTORY_MANAGE: false,
+    ALERT_ACKNOWLEDGE: true,
+    ALERT_RESOLVE: false,
+    CARE_TEAM_ASSIGN: true,
+    ALERT_THRESHOLDS: false,
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: false,
+    PATIENT_SELECTION_CREATE: false,
+    SELECTION_RESPOND: true,
+  },
+  NURSE: {
+    VIEW_OVERVIEW: true,
+    ASSESSMENT_CREATE: true,
+    ASSESSMENT_DELETE: false,
+    SCENARIO_SIMULATE: true,
+    RECOMMENDATION_REVIEW: false,
+    PATIENT_CARE_WRITE: true,
+    PATIENT_RECORD_DELETE: false,
+    MODEL_MONITORING_VIEW: false,
+    CHAT_QUERY: true,
+    CHAT_HISTORY_MANAGE: false,
+    ALERT_ACKNOWLEDGE: true,
+    ALERT_RESOLVE: false,
+    CARE_TEAM_ASSIGN: false,
+    ALERT_THRESHOLDS: false,
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: false,
+    PATIENT_SELECTION_CREATE: false,
+    SELECTION_RESPOND: true,
+  },
+  PATIENT: {
+    VIEW_OVERVIEW: true,
+    ASSESSMENT_CREATE: false,
+    ASSESSMENT_DELETE: false,
+    SCENARIO_SIMULATE: false,
+    RECOMMENDATION_REVIEW: false,
+    PATIENT_CARE_WRITE: false,
+    PATIENT_RECORD_DELETE: false,
+    MODEL_MONITORING_VIEW: false,
+    CHAT_QUERY: true,
+    CHAT_HISTORY_MANAGE: false,
+    ALERT_ACKNOWLEDGE: false,
+    ALERT_RESOLVE: false,
+    CARE_TEAM_ASSIGN: false,
+    ALERT_THRESHOLDS: false,
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: false,
+    PATIENT_SELECTION_CREATE: true,
+    SELECTION_RESPOND: false,
+  },
+};
+
+export function getPermissionsForRole(role, rbacInfo = null) {
+  if (rbacInfo?.activeRole === role && rbacInfo?.activePermissions) {
+    return rbacInfo.activePermissions;
+  }
+  return DEFAULT_ROLE_PERMISSIONS[role] || DEFAULT_ROLE_PERMISSIONS.NURSE;
+}
+
+export const GOOGLE_CLIENT_ID =
+  '596400670062-ge2o9okc7afst4r103nsss0lkvfiglgn.apps.googleusercontent.com';
+
+export const ROLE_ALLOWED_TABS = {
+  ADMIN: [
+    'dashboard',
+    'alerts',
+    'monitoring',
+    'history',
+    'calculator',
+    'ailab',
+    'profile',
+  ],
+  DOCTOR: [
+    'dashboard',
+    'calculator',
+    'visualizations',
+    'recommendations',
+    'whatif',
+    'ailab',
+    'alerts',
+    'profile',
+    'trend',
+    'conversation',
+  ],
+  CARE_MANAGER: [
+    'dashboard',
+    'alerts',
+    'trend',
+    'whatif',
+    'profile',
+    'conversation',
+  ],
+  NURSE: [
+    'dashboard',
+    'calculator',
+    'visualizations',
+    'alerts',
+    'profile',
+    'conversation',
+  ],
+  PATIENT: [
+    'dashboard',
+    'teamselect',
+    'conversation',
+  ],
+};
+
+export function isTabAllowedForRole(tabId, role) {
+  const allowed = ROLE_ALLOWED_TABS[role] || ROLE_ALLOWED_TABS.NURSE;
+  return allowed.includes(tabId);
+}
 
 export function getStoredRbacActor() {
   try {
@@ -147,12 +175,24 @@ export function getStoredRbacActor() {
   } catch {
     // ignore storage errors
   }
-  return { id: 0, fullName: 'Admin Coordinator', role: 'ADMIN' };
+  return null;
 }
 
 export function setStoredRbacActor(actor) {
   try {
-    localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(actor));
+    if (!actor) {
+      localStorage.removeItem(RBAC_STORAGE_KEY);
+    } else {
+      localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(actor));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredRbacActor() {
+  try {
+    localStorage.removeItem(RBAC_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -161,10 +201,245 @@ export function setStoredRbacActor(actor) {
 function rbacHeaders(extra = {}) {
   const actor = getStoredRbacActor();
   return {
-    'X-User-Role': actor.role || 'ADMIN',
-    'X-User-Name': actor.fullName || 'Admin Coordinator',
+    'X-User-Role': actor?.role || 'NURSE',
+    'X-User-Name': actor?.fullName || 'Guest',
+    'X-User-Id': actor?.id ? String(actor.id) : '',
+    'X-Patient-Code': actor?.patientCode || '',
     ...extra,
   };
+}
+
+async function handleResponse(res) {
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const fieldMsg = data.fields ? Object.values(data.fields).join(', ') : '';
+    const fallback =
+      res.status >= 500 && !data.error
+        ? `Backend service unreachable (HTTP ${res.status}). Ensure FastAPI (:8000) and Spring Boot + MySQL (:8080) are running.`
+        : `Request failed (${res.status})`;
+    throw new Error(data.error || data.message || fieldMsg || fallback);
+  }
+  return data;
+}
+
+export async function predictRisk(payload) {
+  const res = await fetch(`${API_BASE}/assessments/predict`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function extractClinicalNote(noteText) {
+  const res = await fetch(`${API_BASE}/assessments/ai-extract`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ noteText }),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchCohortBriefing() {
+  const res = await fetch(`${API_BASE}/chat/cohort-briefing`, {
+    method: 'POST',
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchAssessments(query = '') {
+  const params = query ? `?q=${encodeURIComponent(query)}` : '';
+  const res = await fetch(`${API_BASE}/assessments${params}`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function deleteAssessment(id) {
+  const res = await fetch(`${API_BASE}/assessments/${id}`, {
+    method: 'DELETE',
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchStats() {
+  const res = await fetch(`${API_BASE}/stats`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchPatientTrend({ patientCode, patientName }) {
+  const qs = patientCode
+    ? `patientCode=${encodeURIComponent(patientCode)}`
+    : `patientName=${encodeURIComponent(patientName)}`;
+  const res = await fetch(`${API_BASE}/assessments/trend?${qs}`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchRisingAlerts() {
+  const res = await fetch(`${API_BASE}/assessments/alerts/rising`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function simulateScenario(payload) {
+  const res = await fetch(`${API_BASE}/assessments/simulate`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function optimizeCarePath(assessmentId, targetScore = 35) {
+  const res = await fetch(
+    `${API_BASE}/assessments/${assessmentId}/ai-optimize?targetScore=${encodeURIComponent(targetScore)}`,
+    {
+      method: 'POST',
+      headers: rbacHeaders(),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function generateClinicalHandoff(patientCode, language = 'en-US') {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/ai-handoff?language=${encodeURIComponent(language)}`,
+    {
+      method: 'POST',
+      headers: rbacHeaders(),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function analyzeMedSafety(assessmentId, medicationsText = '') {
+  const res = await fetch(`${API_BASE}/assessments/${assessmentId}/ai-med-safety`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ medicationsText }),
+  });
+  return handleResponse(res);
+}
+
+export async function forecastTrajectory(patientCode) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/ai-forecast`,
+    {
+      method: 'POST',
+      headers: rbacHeaders(),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function fetchAuthDirectory() {
+  const res = await fetch(`${API_BASE}/auth/directory`);
+  return handleResponse(res);
+}
+
+export async function loginWithStaffAccount(userOrId) {
+  const payload =
+    typeof userOrId === 'object' && userOrId !== null
+      ? { userId: userOrId.userId ?? null, email: userOrId.email ?? '' }
+      : { userId: userOrId };
+  const res = await fetch(`${API_BASE}/auth/staff-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function loginWithGoogleToken(idToken, preferredRole = '', applyRequestedRole = false) {
+  const res = await fetch(`${API_BASE}/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken, preferredRole, applyRequestedRole }),
+  });
+  return handleResponse(res);
+}
+
+export async function reviewRecommendation(assessmentId, recId, payload) {
+  const res = await fetch(
+    `${API_BASE}/assessments/${assessmentId}/recommendations/${encodeURIComponent(recId)}/review`,
+    {
+      method: 'PATCH',
+      headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function fetchPatientProfile(patientCode) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/profile`,
+    { headers: rbacHeaders() }
+  );
+  return handleResponse(res);
+}
+
+export async function addCareNote(patientCode, payload) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes`,
+    {
+      method: 'POST',
+      headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function toggleCareNote(patientCode, noteId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}/toggle`,
+    { method: 'PATCH', headers: rbacHeaders() }
+  );
+  return handleResponse(res);
+}
+
+export async function deleteCareNote(patientCode, noteId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/care-notes/${noteId}`,
+    { method: 'DELETE', headers: rbacHeaders() }
+  );
+  return handleResponse(res);
+}
+
+export async function addPatientDocument(patientCode, payload) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents`,
+    {
+      method: 'POST',
+      headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function deletePatientDocument(patientCode, docId) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/documents/${docId}`,
+    { method: 'DELETE', headers: rbacHeaders() }
+  );
+  return handleResponse(res);
+}
+
+export async function fetchModelMonitoring() {
+  const res = await fetch(`${API_BASE}/model/monitoring`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
 }
 
 export async function fetchCareTeamOverview() {
@@ -236,20 +511,23 @@ export async function markAllNotificationsRead() {
 export async function askRecordConversation(payload) {
   const res = await fetch(`${API_BASE}/chat/ask`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   return handleResponse(res);
 }
 
 export async function fetchConversationHistory() {
-  const res = await fetch(`${API_BASE}/chat/history`);
+  const res = await fetch(`${API_BASE}/chat/history`, {
+    headers: rbacHeaders(),
+  });
   return handleResponse(res);
 }
 
 export async function deleteConversationHistoryItem(id) {
   const res = await fetch(`${API_BASE}/chat/history/${id}`, {
     method: 'DELETE',
+    headers: rbacHeaders(),
   });
   return handleResponse(res);
 }
@@ -257,6 +535,64 @@ export async function deleteConversationHistoryItem(id) {
 export async function clearConversationHistory() {
   const res = await fetch(`${API_BASE}/chat/history`, {
     method: 'DELETE',
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchSelectionProfessionals() {
+  const res = await fetch(`${API_BASE}/selection/professionals`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function submitPatientSelection(payload) {
+  const res = await fetch(`${API_BASE}/selection/requests`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchScopedSelectionRequests() {
+  const res = await fetch(`${API_BASE}/selection/requests`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function respondToSelectionRequest(requestId, decision, responseNote = '') {
+  const res = await fetch(`${API_BASE}/selection/requests/${requestId}/respond`, {
+    method: 'PATCH',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ decision, responseNote }),
+  });
+  return handleResponse(res);
+}
+
+export async function askPlatformHelp(question, userRole, history = []) {
+  const res = await fetch(`${API_BASE}/chat/platform-help`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ question, userRole, history }),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchSmsGatewayStatus() {
+  const res = await fetch(`${API_BASE}/selection/sms-status`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function sendTestPhoneSms(phoneNumber, message = '') {
+  const res = await fetch(`${API_BASE}/selection/sms-test`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ phoneNumber, message }),
   });
   return handleResponse(res);
 }

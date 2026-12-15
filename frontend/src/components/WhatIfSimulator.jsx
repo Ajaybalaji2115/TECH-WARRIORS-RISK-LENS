@@ -8,9 +8,10 @@ import {
   Info,
   Play,
   RotateCcw,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
-import { simulateScenario } from '../api/risklensApi';
+import { optimizeCarePath, simulateScenario } from '../api/risklensApi';
 
 function MiniGauge({ score, riskLevel }) {
   const radius = 44;
@@ -79,6 +80,10 @@ export default function WhatIfSimulator({
   const [running, setRunning] = useState(false);
   const [simError, setSimError] = useState('');
   const [savedScenarios, setSavedScenarios] = useState([]);
+  const [targetScore, setTargetScore] = useState(35);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optResult, setOptResult] = useState(null);
+  const [optError, setOptError] = useState('');
 
   const baseline = selectedAssessment || assessments[0] || null;
 
@@ -99,7 +104,57 @@ export default function WhatIfSimulator({
     });
     setSimResult(null);
     setSimError('');
+    setOptResult(null);
+    setOptError('');
   }, [baseline?.id]);
+
+  async function handleRunOptimizer() {
+    if (!baseline) return;
+    setOptimizing(true);
+    setOptError('');
+    try {
+      const data = await optimizeCarePath(baseline.id, Number(targetScore) || 35);
+      setOptResult(data);
+    } catch (err) {
+      setOptError(err.message || 'AI Care-Path Optimizer failed.');
+    } finally {
+      setOptimizing(false);
+    }
+  }
+
+  async function handleApplyCounterfactual(option) {
+    if (!baseline || !option?.simulated_inputs) return;
+    const nextInputs = {
+      age: option.simulated_inputs.age,
+      gender: option.simulated_inputs.gender,
+      previousVisits: option.simulated_inputs.previousVisits,
+      previousInpatients: option.simulated_inputs.previousInpatients,
+      conditionCount: option.simulated_inputs.conditionCount,
+      medicationCount: option.simulated_inputs.medicationCount,
+      daysSinceLastVisit: option.simulated_inputs.daysSinceLastVisit,
+    };
+    setInputs(nextInputs);
+    setSubTab('modify');
+    setRunning(true);
+    setSimError('');
+    try {
+      const res = await simulateScenario({
+        baselineAssessmentId: baseline.id,
+        age: Number(nextInputs.age),
+        gender: nextInputs.gender,
+        previousVisits: Number(nextInputs.previousVisits),
+        previousInpatients: Number(nextInputs.previousInpatients),
+        conditionCount: Number(nextInputs.conditionCount),
+        medicationCount: Number(nextInputs.medicationCount),
+        daysSinceLastVisit: Number(nextInputs.daysSinceLastVisit),
+      });
+      setSimResult(res);
+    } catch (err) {
+      setSimError(err.message || 'Simulation failed.');
+    } finally {
+      setRunning(false);
+    }
+  }
 
   function handleFieldChange(key, value) {
     setInputs((prev) => ({
@@ -240,6 +295,14 @@ export default function WhatIfSimulator({
             >
               Saved Scenarios ({savedScenarios.length})
             </button>
+            <button
+              type="button"
+              className={`whatif-subtab ${subTab === 'optimizer' ? 'active' : ''}`}
+              onClick={() => setSubTab('optimizer')}
+            >
+              <Sparkles size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+              AI Care-Path
+            </button>
           </div>
 
           {subTab === 'modify' ? (
@@ -318,7 +381,7 @@ export default function WhatIfSimulator({
                 </div>
               )}
             </form>
-          ) : (
+          ) : subTab === 'saved' ? (
             <div className="whatif-inputs-card">
               <h3>Saved Hypothetical Scenarios</h3>
               {savedScenarios.length === 0 ? (
@@ -365,6 +428,103 @@ export default function WhatIfSimulator({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="whatif-inputs-card ai-opt-card">
+              <div className="ai-opt-head">
+                <div>
+                  <h3>AI Care-Path Optimizer</h3>
+                  <p className="whatif-helper" style={{ marginBottom: 0 }}>
+                    Uses LightGBM counterfactual search + NVIDIA NIM to find minimal
+                    clinical changes that lower risk toward your target.
+                  </p>
+                </div>
+              </div>
+
+              <div className="ai-opt-target-row">
+                <label htmlFor="ai-opt-target">
+                  Target Risk Score: <strong>{targetScore}</strong>
+                </label>
+                <input
+                  id="ai-opt-target"
+                  type="range"
+                  min="15"
+                  max="70"
+                  step="5"
+                  value={targetScore}
+                  onChange={(e) => setTargetScore(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="whatif-run-btn"
+                  disabled={optimizing}
+                  onClick={handleRunOptimizer}
+                >
+                  <Sparkles size={15} />
+                  {optimizing ? 'Optimizing...' : 'Find Optimal Paths'}
+                </button>
+              </div>
+
+              {optError && (
+                <div className="alert-banner" style={{ marginTop: '0.75rem' }}>
+                  <span>{optError}</span>
+                </div>
+              )}
+
+              {!optResult && !optimizing && (
+                <div className="trend-empty-inline" style={{ marginTop: '0.85rem' }}>
+                  Click <strong>Find Optimal Paths</strong> to automatically discover the
+                  highest-impact, lowest-effort interventions for{' '}
+                  <strong>{baseline.patientName}</strong>.
+                </div>
+              )}
+
+              {optResult && (
+                <div className="ai-opt-results">
+                  <div className="ai-opt-summary">
+                    <span className="field-tag">{optResult.engine_source}</span>
+                    <p>{optResult.executive_summary}</p>
+                  </div>
+
+                  <div className="ai-opt-options">
+                    {(optResult.options || []).map((opt) => (
+                      <div key={opt.id} className="ai-opt-option-card">
+                        <div className="ai-opt-option-top">
+                          <div>
+                            <strong>{opt.strategy_name}</strong>
+                            <div className="ai-opt-score-line">
+                              {optResult.baseline_score.toFixed(1)} →{' '}
+                              <span className={`risk-badge ${opt.projected_level}`}>
+                                {opt.projected_score.toFixed(1)} {opt.projected_level}
+                              </span>{' '}
+                              <strong className="delta-down">
+                                ({opt.score_delta >= 0 ? '+' : ''}
+                                {opt.score_delta.toFixed(1)} pts)
+                              </strong>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="preset-btn"
+                            onClick={() => handleApplyCounterfactual(opt)}
+                          >
+                            Load &amp; Simulate →
+                          </button>
+                        </div>
+
+                        <div className="ai-opt-changes">
+                          {(opt.changes || []).map((c) => (
+                            <span key={c.field} className="ai-opt-change-chip">
+                              {c.label}: {c.from} → <strong>{c.to}</strong>
+                            </span>
+                          ))}
+                        </div>
+                        <p className="ai-opt-rationale">{opt.rationale}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

@@ -13,6 +13,15 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from ai_features import (
+    analyze_med_safety,
+    answer_platform_help,
+    extract_clinical_note,
+    forecast_patient_trajectory,
+    generate_clinical_handoff,
+    generate_cohort_briefing,
+    optimize_care_path,
+)
 from chat_engine import answer_record_conversation, get_voice_model_info
 from recommendations_engine import (
     StructuredRecommendation,
@@ -279,5 +288,95 @@ def chat_with_records(payload: RecordChatInput) -> dict[str, Any]:
         active_patient_code=payload.active_patient_code,
         preferred_language=payload.preferred_language,
         recent_history=payload.recent_history,
+    )
+
+
+class OptimizeCarePathInput(PredictionInput):
+    target_score: float = Field(35.0, ge=5.0, le=95.0)
+
+
+@app.post("/optimize-care-path")
+def optimize_care_path_endpoint(payload: OptimizeCarePathInput) -> dict[str, Any]:
+    if "model" not in model_bundle:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    return optimize_care_path(
+        model=model_bundle["model"],
+        features=model_bundle["features"],
+        baseline=payload.model_dump(),
+        target_score=payload.target_score,
+    )
+
+
+class ClinicalHandoffInput(BaseModel):
+    patient: dict[str, Any] = Field(default_factory=dict)
+    language: str = "en-US"
+
+
+@app.post("/clinical-handoff")
+def clinical_handoff_endpoint(payload: ClinicalHandoffInput) -> dict[str, Any]:
+    return generate_clinical_handoff(
+        patient=payload.patient,
+        language=payload.language,
+    )
+
+
+class ExtractNoteInput(BaseModel):
+    note_text: str = Field(..., min_length=10, max_length=8000)
+
+
+@app.post("/extract-clinical-note")
+def extract_clinical_note_endpoint(payload: ExtractNoteInput) -> dict[str, Any]:
+    return extract_clinical_note(note_text=payload.note_text)
+
+
+class CohortBriefingInput(BaseModel):
+    patients: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@app.post("/cohort-briefing")
+def cohort_briefing_endpoint(payload: CohortBriefingInput) -> dict[str, Any]:
+    return generate_cohort_briefing(patients=payload.patients)
+
+
+class MedSafetyInput(BaseModel):
+    patient: dict[str, Any] = Field(default_factory=dict)
+    medications_text: str = ""
+
+
+@app.post("/med-safety-audit")
+def med_safety_audit_endpoint(payload: MedSafetyInput) -> dict[str, Any]:
+    return analyze_med_safety(
+        patient=payload.patient,
+        medications_text=payload.medications_text,
+    )
+
+
+class TrajectoryForecastInput(BaseModel):
+    patient: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/trajectory-forecast")
+def trajectory_forecast_endpoint(payload: TrajectoryForecastInput) -> dict[str, Any]:
+    if "model" not in model_bundle:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    return forecast_patient_trajectory(
+        model=model_bundle["model"],
+        features=model_bundle["features"],
+        patient=payload.patient,
+    )
+
+
+class PlatformHelpInput(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1000)
+    user_role: str = "PATIENT"
+    history: list[dict[str, str]] = Field(default_factory=list)
+
+
+@app.post("/platform-help")
+def platform_help_endpoint(payload: PlatformHelpInput) -> dict[str, Any]:
+    return answer_platform_help(
+        question=payload.question,
+        user_role=payload.user_role,
+        history=payload.history,
     )
 

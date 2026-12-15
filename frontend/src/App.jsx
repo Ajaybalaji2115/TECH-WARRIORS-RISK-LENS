@@ -5,37 +5,61 @@ import {
   BarChart2,
   Bell,
   BrainCircuit,
+  CheckCircle2,
   ChevronDown,
   ClipboardList,
+  Clock,
   Database,
+  FileText,
   FlaskConical,
   HeartPulse,
   LayoutDashboard,
   LineChart,
+  Lock,
+  LogOut,
   Menu,
   MessageSquare,
   Search,
+  Shield,
   ShieldAlert,
   Sparkles,
   Stethoscope,
   Trash2,
+  Upload,
   UserCheck,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
+  clearStoredRbacActor,
   deleteAssessment,
+  extractClinicalNote,
   fetchAssessments,
   fetchCareTeamOverview,
+  fetchCohortBriefing,
   fetchPatientTrend,
+  fetchRbacMatrix,
   fetchRisingAlerts,
+  fetchScopedSelectionRequests,
   fetchStats,
+  getPermissionsForRole,
+  getStoredRbacActor,
+  isTabAllowedForRole,
   markAllNotificationsRead,
   markNotificationRead,
   predictRisk,
+  ROLE_ALLOWED_TABS,
+  setStoredRbacActor,
+  updateAlertStatus,
 } from './api/risklensApi';
+import AiClinicalLab from './components/AiClinicalLab';
 import AlertsCareTeamsPanel from './components/AlertsCareTeamsPanel';
+import IncomingRequestsPanel from './components/IncomingRequestsPanel';
+import LoginPage from './components/LoginPage';
 import PatientProfile360 from './components/PatientProfile360';
+import PatientSelectionPortal from './components/PatientSelectionPortal';
+import PlatformHelpChatbot from './components/PlatformHelpChatbot';
 import ModelMonitoringDashboard from './components/ModelMonitoringDashboard';
 import RecordConversationPanel from './components/RecordConversationPanel';
 import RiskTrendPanel from './components/RiskTrendPanel';
@@ -100,6 +124,17 @@ const PRESETS = [
       medicationCount: 18,
       daysSinceLastVisit: 7,
     },
+  },
+];
+
+const NOTE_SAMPLES = [
+  {
+    label: 'Cardiology Discharge Note',
+    text: 'Discharge Summary: Patient Priya Menon (ID RL-4120), 66-year-old female discharged 2 weeks ago after acute CHF decompensation (her 2nd inpatient hospitalization in 12 months). She has 14 clinic visits over the past year and 7 active conditions (CHF, Type 2 Diabetes, CKD Stage 3, Hypertension, Atrial Fibrillation, Dyslipidemia, Anemia). Active meds (11): Furosemide, Lisinopril, Carvedilol, Apixaban, Metformin, Empagliflozin, Atorvastatin, Spironolactone, Potassium Chloride, Pantoprazole, Aspirin. Weight up 2 kg since discharge; mild ankle edema reported.',
+  },
+  {
+    label: 'Diabetes Follow-Up Note',
+    text: 'Outpatient Progress Note: Mr. Vikram Rao, 52 y/o male seen 4 months ago (120 days since last visit). History of 5 chronic conditions: Type 2 Diabetes, Hypertension, Hyperlipidemia, Obesity, Mild Neuropathy. Taking 7 medications (Metformin, Glimepiride, Telmisartan, Rosuvastatin, Pregabalin, Vitamin D3, Low-dose Aspirin). 8 prior outpatient visits, 0 inpatient admissions. Missed last two lab checks; HbA1c overdue.',
   },
 ];
 
@@ -181,6 +216,21 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifItems, setNotifItems] = useState([]);
   const [notifAlerts, setNotifAlerts] = useState([]);
+  const [careOverviewData, setCareOverviewData] = useState(null);
+  const [activeActor, setActiveActor] = useState(() => getStoredRbacActor());
+  const [rbacInfo, setRbacInfo] = useState(null);
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+
+  const [noteText, setNoteText] = useState('');
+  const [extractingNote, setExtractingNote] = useState(false);
+  const [extractedMeta, setExtractedMeta] = useState(null);
+  const [extractError, setExtractError] = useState('');
+
+  const [briefing, setBriefing] = useState(null);
+  const [briefingLoading, setBriefingLoading] = useState(false);
+  const [briefingError, setBriefingError] = useState('');
+
+  const perms = getPermissionsForRole(activeActor?.role || 'NURSE', rbacInfo);
 
   async function loadPatientTrend(patientCode) {
     if (!patientCode) {
@@ -200,19 +250,44 @@ export default function App() {
 
   async function loadDashboard(query = searchQuery, preferredPatientCode = null) {
     try {
-      const [statsData, listData, alertsData, fullList, careOverview] = await Promise.all([
+      const [statsData, listData, alertsData, fullList, careOverview, rbacData, selectionData] = await Promise.all([
         fetchStats(),
         fetchAssessments(query),
         fetchRisingAlerts(),
         query ? fetchAssessments('') : Promise.resolve(null),
         fetchCareTeamOverview().catch(() => null),
+        fetchRbacMatrix().catch(() => null),
+        fetchScopedSelectionRequests().catch(() => null),
       ]);
-      if (careOverview?.kpis) {
+      if (rbacData) {
+        setRbacInfo(rbacData);
+      }
+      if (careOverview) {
+        setCareOverviewData(careOverview);
+      }
+      const selectionNotifs = Array.isArray(selectionData?.notifications)
+        ? selectionData.notifications
+        : [];
+      if (activeActor?.role === 'PATIENT') {
+        setAlertCounts({
+          activeAlertsCount: (selectionData?.requests || []).filter((r) => r.status === 'PENDING').length,
+          unreadNotificationsCount: selectionData?.unreadCount ?? selectionNotifs.filter((n) => n.deliveryStatus !== 'READ').length,
+        });
+        setNotifItems(selectionNotifs);
+        setNotifAlerts([]);
+      } else if (careOverview?.kpis) {
+        const careNotifs = careOverview.notifications || [];
+        const seenIds = new Set(careNotifs.map((n) => n.id));
+        const mergedNotifs = [...selectionNotifs.filter((n) => !seenIds.has(n.id)), ...careNotifs];
+        const unreadMerged = mergedNotifs.filter((n) => n.deliveryStatus !== 'READ').length;
         setAlertCounts({
           activeAlertsCount: careOverview.kpis.activeAlertsCount ?? 0,
-          unreadNotificationsCount: careOverview.kpis.unreadNotificationsCount ?? 0,
+          unreadNotificationsCount: Math.max(
+            careOverview.kpis.unreadNotificationsCount ?? 0,
+            unreadMerged
+          ),
         });
-        setNotifItems(careOverview.notifications || []);
+        setNotifItems(mergedNotifs);
         setNotifAlerts((careOverview.alerts || []).filter((a) => a.status !== 'RESOLVED'));
       }
       const masterList = fullList || listData;
@@ -257,8 +332,18 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadDashboard('');
-  }, []);
+    if (activeActor) {
+      loadDashboard('');
+    } else {
+      setInitialLoaded(true);
+    }
+  }, [activeActor?.role, activeActor?.fullName]);
+
+  useEffect(() => {
+    if (activeActor && !isTabAllowedForRole(activeTab, activeActor.role)) {
+      setActiveTab('dashboard');
+    }
+  }, [activeActor?.role, activeTab]);
 
   function handleChange(e) {
     const { name, value, type } = e.target;
@@ -367,12 +452,145 @@ export default function App() {
     }
   }
 
+  async function handleSelectRbacActor(user) {
+    if (!user) return;
+    const nextActor = {
+      id: user.id ?? 0,
+      fullName: user.fullName,
+      email: user.email || '',
+      role: user.role,
+      specialty: user.specialty || '',
+      authProvider: user.authProvider || 'STAFF_DIRECTORY',
+      picture: user.picture || null,
+    };
+    setActiveActor(nextActor);
+    setStoredRbacActor(nextActor);
+    setStaffModalOpen(false);
+    setError('');
+    if (!isTabAllowedForRole(activeTab, nextActor.role)) {
+      setActiveTab('dashboard');
+    }
+    await loadDashboard(searchQuery);
+  }
+
+  function handleLoginSuccess(actor) {
+    setActiveActor(actor);
+    setStoredRbacActor(actor);
+    if (actor?.rbac) {
+      setRbacInfo(actor.rbac);
+    }
+    setActiveTab('dashboard');
+    setError('');
+  }
+
+  function handleLogout() {
+    try {
+      window.google?.accounts?.id?.disableAutoSelect?.();
+    } catch {
+      // ignore GSI cleanup errors
+    }
+    clearStoredRbacActor();
+    setActiveActor(null);
+    setRbacInfo(null);
+    setStaffModalOpen(false);
+    setNotifOpen(false);
+    setActiveTab('dashboard');
+  }
+
+  async function handleExtractNote(autoScore = false) {
+    if (!noteText.trim() || noteText.trim().length < 10) {
+      setExtractError('Paste or upload a clinical note (at least 10 characters).');
+      return;
+    }
+    setExtractingNote(true);
+    setExtractError('');
+    try {
+      const data = await extractClinicalNote(noteText.trim());
+      setExtractedMeta(data);
+      const nextForm = {
+        patientName: data.patient_name || form.patientName || 'Clinical Note Patient',
+        patientCode: data.patient_code || '',
+        age: Number(data.age ?? form.age),
+        gender: data.gender === 'M' ? 'M' : 'F',
+        previousVisits: Number(data.previous_visits ?? form.previousVisits),
+        previousInpatients: Number(data.previous_inpatients ?? form.previousInpatients),
+        conditionCount: Number(data.condition_count ?? form.conditionCount),
+        medicationCount: Number(data.medication_count ?? form.medicationCount),
+        daysSinceLastVisit: Number(data.days_since_last_visit ?? form.daysSinceLastVisit),
+        assessedDate: form.assessedDate || '',
+      };
+      setForm(nextForm);
+
+      if (autoScore) {
+        setSubmitting(true);
+        const saved = await predictRisk({
+          patientName: nextForm.patientName,
+          patientCode: nextForm.patientCode,
+          age: Number(nextForm.age),
+          gender: nextForm.gender,
+          previousVisits: Number(nextForm.previousVisits),
+          previousInpatients: Number(nextForm.previousInpatients),
+          conditionCount: Number(nextForm.conditionCount),
+          medicationCount: Number(nextForm.medicationCount),
+          daysSinceLastVisit: Number(nextForm.daysSinceLastVisit),
+          assessedAt: nextForm.assessedDate ? `${nextForm.assessedDate}T10:00:00Z` : null,
+        });
+        setActiveResult(saved);
+        await loadDashboard(searchQuery, saved.patientCode);
+      }
+    } catch (err) {
+      setExtractError(err.message || 'AI note extraction failed.');
+    } finally {
+      setExtractingNote(false);
+      setSubmitting(false);
+    }
+  }
+
+  function handleNoteFileUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setNoteText(reader.result.slice(0, 7500));
+        setExtractError('');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  async function handleQuickAckAlert(alertId) {
+    try {
+      await updateAlertStatus(alertId, {
+        status: 'ACKNOWLEDGED',
+        actorName: `${activeActor.fullName} (${activeActor.role})`,
+      });
+      await loadDashboard(searchQuery);
+    } catch (err) {
+      setError(err.message || 'Unable to acknowledge alert.');
+    }
+  }
+
+  async function handleGenerateCohortBriefing() {
+    setBriefingLoading(true);
+    setBriefingError('');
+    try {
+      const data = await fetchCohortBriefing();
+      setBriefing(data);
+    } catch (err) {
+      setBriefingError(err.message || 'Failed to generate AI cohort briefing.');
+    } finally {
+      setBriefingLoading(false);
+    }
+  }
+
   const pendingReviewsCount = (activeResult?.structuredRecommendations || []).filter(
     (r) => r.review_status === 'PENDING_REVIEW'
   ).length;
 
   const NAV_ITEMS = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'teamselect', label: 'Find Nurse & Doctor', icon: UserCheck },
     { id: 'calculator', label: 'Patient Assessment', icon: ClipboardList },
     { id: 'visualizations', label: 'Visualizations', icon: BarChart2 },
     {
@@ -399,11 +617,21 @@ export default function App() {
     },
     { id: 'profile', label: 'Patient Profiles', icon: UserCheck },
     {
+      id: 'ailab',
+      label: 'AI Clinical Lab',
+      icon: Wand2,
+    },
+    {
       id: 'conversation',
       label: 'AI Record Conversation',
       icon: MessageSquare,
     },
-    { id: 'monitoring', label: 'Model & Fairness', icon: BrainCircuit },
+    {
+      id: 'monitoring',
+      label: 'Model & Fairness',
+      icon: BrainCircuit,
+      locked: !perms.MODEL_MONITORING_VIEW,
+    },
     { id: 'history', label: 'Assessment History', icon: Database },
   ];
 
@@ -411,6 +639,10 @@ export default function App() {
     dashboard: {
       title: 'Clinical Risk Dashboard',
       sub: 'Overview of patient risk scores, active alerts, and LightGBM visualizations.',
+    },
+    teamselect: {
+      title: 'Select Healthcare Team',
+      sub: 'Browse verified Nurse Care Managers & Doctors, confirm your team, and track multi-channel request updates.',
     },
     calculator: {
       title: 'Patient Clinical Assessment',
@@ -440,6 +672,11 @@ export default function App() {
       title: 'Patient 360° Profile',
       sub: 'Comprehensive view of patient history, risk trends, care plans, and recommendations.',
     },
+    ailab: {
+      title: 'AI Clinical Lab',
+      sub: 'LightGBM 30/60/90-day dual-trajectory forecaster and NVIDIA NIM polypharmacy drug-safety auditor.',
+      beta: true,
+    },
     conversation: {
       title: 'AI Patient Record Conversation',
       sub: 'Ask questions about patient records, risk scores, trends and care recommendations using natural language or voice.',
@@ -455,7 +692,43 @@ export default function App() {
     },
   };
 
-  const currentMeta = VIEW_TITLES[activeTab] || VIEW_TITLES.dashboard;
+  if (!activeActor) {
+    return <LoginPage onAuthenticated={handleLoginSuccess} />;
+  }
+
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    isTabAllowedForRole(item.id, activeActor.role)
+  );
+  const effectiveTab = isTabAllowedForRole(activeTab, activeActor.role)
+    ? activeTab
+    : 'dashboard';
+  const ROLE_DASHBOARD_META = {
+    ADMIN: {
+      title: 'Admin Governance Command Center',
+      sub: 'Platform-wide oversight: RBAC staff roles, alert thresholds, model monitoring & MySQL audit.',
+    },
+    DOCTOR: {
+      title: 'Physician Clinical Rounds',
+      sub: 'Clinical decision-making: LightGBM diagnostics, recommendation approvals, drug safety & 90-day forecasts.',
+    },
+    CARE_MANAGER: {
+      title: 'Care Coordination Hub',
+      sub: 'Team assignments, longitudinal care plans, follow-up tracking & proactive outreach.',
+    },
+    NURSE: {
+      title: 'Nurse Triage & Shift Monitoring',
+      sub: 'Bedside intake scoring, active alert acknowledgement & patient care notes.',
+    },
+    PATIENT: {
+      title: 'Patient Care Portal',
+      sub: 'Browse Nurse Care Managers and Doctors, manage your team requests, and view notifications.',
+    },
+  };
+
+  const currentMeta =
+    effectiveTab === 'dashboard' && ROLE_DASHBOARD_META[activeActor.role]
+      ? ROLE_DASHBOARD_META[activeActor.role]
+      : VIEW_TITLES[effectiveTab] || VIEW_TITLES.dashboard;
 
   return (
     <div className="dashboard-layout">
@@ -494,10 +767,17 @@ export default function App() {
           </button>
         </div>
 
+        <div className="sidebar-role-banner">
+          <span className={`rbac-role-badge role-${activeActor.role}`}>{activeActor.role}</span>
+          <span>
+            {visibleNavItems.length} / {NAV_ITEMS.length} Role Pages
+          </span>
+        </div>
+
         <nav className="sidebar-nav" aria-label="Primary navigation">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive = effectiveTab === item.id;
             return (
               <button
                 key={item.id}
@@ -512,10 +792,17 @@ export default function App() {
                   <Icon size={18} />
                   <span>{item.label}</span>
                 </span>
-                {item.badge !== null && item.badge !== undefined && (
-                  <span className={`sidebar-badge ${item.badgeTone || ''}`}>
-                    {item.badge}
+                {item.locked ? (
+                  <span className="sidebar-badge" title="Restricted for current role">
+                    <Lock size={12} />
                   </span>
+                ) : (
+                  item.badge !== null &&
+                  item.badge !== undefined && (
+                    <span className={`sidebar-badge ${item.badgeTone || ''}`}>
+                      {item.badge}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -523,27 +810,14 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="sidebar-status-title">System Status</div>
-          <div className="sidebar-status-item">
-            <span className={`dot ${backendOnline ? 'online' : 'offline'}`} />
-            <span>Spring Boot + MySQL</span>
-          </div>
-          <div className="sidebar-status-item">
-            <span
-              className={`dot ${stats.mlServiceOnline ? 'online' : 'offline'}`}
-            />
-            <span>FastAPI ({stats.modelInfo?.model_type || 'LightGBM'})</span>
-          </div>
-          <div className="sidebar-status-item">
-            <span
-              className={`dot ${
-                stats.modelInfo?.voice_assistant?.voice_model_loaded
-                  ? 'online'
-                  : 'offline'
-              }`}
-            />
-            <span>Voice &amp; RAG AI</span>
-          </div>
+          <button
+            type="button"
+            className="sidebar-logout-btn"
+            onClick={handleLogout}
+          >
+            <LogOut size={16} />
+            <span>Logout</span>
+          </button>
         </div>
       </aside>
 
@@ -568,6 +842,33 @@ export default function App() {
           </div>
 
           <div className="dash-topbar-right">
+            <button
+              type="button"
+              className="rbac-topbar-btn"
+              onClick={() => setStaffModalOpen(true)}
+              title="Switch active staff role / RBAC identity"
+            >
+              {activeActor.picture ? (
+                <img src={activeActor.picture} alt="" className="rbac-avatar-img" />
+              ) : (
+                <Shield size={15} color="#0f766e" />
+              )}
+              <span className="rbac-topbar-name">{activeActor.fullName}</span>
+              <span className={`rbac-role-badge role-${activeActor.role}`}>
+                {activeActor.role}
+              </span>
+              <ChevronDown size={13} color="#64748b" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleLogout}
+              title="Sign out to RBAC Login page"
+              aria-label="Sign out"
+            >
+              <LogOut size={16} />
+            </button>
+
             <div className="notif-dropdown-anchor">
               <button
                 type="button"
@@ -720,14 +1021,16 @@ export default function App() {
                 </span>
               </div>
             )}
-            <button
-              type="button"
-              className="new-assess-btn"
-              onClick={() => setActiveTab('calculator')}
-            >
-              <Sparkles size={15} />
-              New Assessment
-            </button>
+            {isTabAllowedForRole('calculator', activeActor.role) && (
+              <button
+                type="button"
+                className="new-assess-btn"
+                onClick={() => setActiveTab('calculator')}
+              >
+                <Sparkles size={15} />
+                New Assessment
+              </button>
+            )}
           </div>
         </header>
 
@@ -739,65 +1042,517 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'dashboard' && (
+          {effectiveTab === 'dashboard' && (
             <>
-              <section className="kpi-grid">
-                <div className="kpi-card">
-                  <div>
-                    <div className="kpi-label">Total Assessments</div>
-                    <div className="kpi-value">{stats.totalAssessments}</div>
-                    <div className="kpi-sub">Stored in MySQL</div>
+              {/* Role-Specific Workspace Banner */}
+              <section className={`role-hero-strip role-${activeActor.role}`}>
+                <div>
+                  <div className="role-hero-top">
+                    <span className={`rbac-role-badge role-${activeActor.role}`}>
+                      {activeActor.role} WORKSPACE
+                    </span>
+                    <span className="field-tag">
+                      {visibleNavItems.length} Dedicated Pages
+                    </span>
                   </div>
-                  <div className="kpi-icon">
-                    <Users size={20} />
-                  </div>
+                  <h3>
+                    Welcome, {activeActor.fullName}
+                  </h3>
+                  <p>{ROLE_DASHBOARD_META[activeActor.role]?.sub}</p>
                 </div>
 
-                <div className="kpi-card">
-                  <div>
-                    <div className="kpi-label">Average Risk Score</div>
-                    <div className="kpi-value">{stats.averageRiskScore}</div>
-                    <div className="kpi-sub">Scale 0 – 100</div>
-                  </div>
-                  <div className="kpi-icon">
-                    <Activity size={20} />
-                  </div>
-                </div>
-
-                <div className="kpi-card">
-                  <div>
-                    <div className="kpi-label">High Risk Flagged</div>
-                    <div className="kpi-value">{stats.highRiskCount}</div>
-                    <div className="kpi-sub">
-                      {stats.moderateRiskCount} Moderate • {stats.lowRiskCount} Low
-                    </div>
-                  </div>
-                  <div className="kpi-icon">
-                    <ShieldAlert size={20} />
-                  </div>
-                </div>
-
-                <div className="kpi-card">
-                  <div>
-                    <div className="kpi-label">Base Colab Model</div>
-                    <div className="kpi-value">
-                      {stats.modelInfo?.n_estimators || 100} Trees
-                    </div>
-                    <div className="kpi-sub">
-                      {stats.modelInfo?.features?.length || 8} Clinical Features
-                    </div>
-                  </div>
-                  <div className="kpi-icon">
-                    <BrainCircuit size={20} />
-                  </div>
+                <div className="role-hero-actions">
+                  {activeActor.role === 'ADMIN' && (
+                    <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('alerts')}>
+                        Manage Roles &amp; Thresholds →
+                      </button>
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('monitoring')}>
+                        Model &amp; Fairness →
+                      </button>
+                    </>
+                  )}
+                  {activeActor.role === 'DOCTOR' && (
+                    <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('recommendations')}>
+                        Review Orders ({pendingReviewsCount}) →
+                      </button>
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('ailab')}>
+                        Open AI Clinical Lab →
+                      </button>
+                    </>
+                  )}
+                  {activeActor.role === 'CARE_MANAGER' && (
+                    <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('trend')}>
+                        Rising Risk Trends ({risingAlerts.length}) →
+                      </button>
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('alerts')}>
+                        Assign Care Teams →
+                      </button>
+                    </>
+                  )}
+                  {activeActor.role === 'NURSE' && (
+                    <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('alerts')}>
+                        Alert Queue ({alertCounts.activeAlertsCount}) →
+                      </button>
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('calculator')}>
+                        New Bedside Intake →
+                      </button>
+                    </>
+                  )}
+                  {activeActor.role === 'PATIENT' && (
+                    <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('conversation')}>
+                        AI Record Assistant →
+                      </button>
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('teamselect')}>
+                        Find Nurse &amp; Doctor →
+                      </button>
+                    </>
+                  )}
                 </div>
               </section>
 
-              <VisualizationsPanel assessment={activeResult} />
+              {/* PATIENT DEDICATED PORTAL DASHBOARD */}
+              {activeActor.role === 'PATIENT' && (
+                <PatientSelectionPortal
+                  activeActor={activeActor}
+                  mode="dashboard"
+                  onNavigateTab={setActiveTab}
+                  onRequestsChanged={() => loadDashboard(searchQuery)}
+                />
+              )}
+
+              {/* ADMIN & DOCTOR KPIs */}
+              {(activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR') && (
+                <section className="kpi-grid">
+                  <div className="kpi-card">
+                    <div>
+                      <div className="kpi-label">
+                        {activeActor.role === 'DOCTOR' ? 'Patients Tracked' : 'Total Assessments'}
+                      </div>
+                      <div className="kpi-value">
+                        {activeActor.role === 'DOCTOR' ? uniquePatients.length : stats.totalAssessments}
+                      </div>
+                      <div className="kpi-sub">
+                        {activeActor.role === 'DOCTOR'
+                          ? `${stats.totalAssessments} total encounters`
+                          : 'Stored in MySQL'}
+                      </div>
+                    </div>
+                    <div className="kpi-icon">
+                      <Users size={20} />
+                    </div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div>
+                      <div className="kpi-label">Average Risk Score</div>
+                      <div className="kpi-value">{stats.averageRiskScore}</div>
+                      <div className="kpi-sub">Scale 0 – 100</div>
+                    </div>
+                    <div className="kpi-icon">
+                      <Activity size={20} />
+                    </div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div>
+                      <div className="kpi-label">High Risk Flagged</div>
+                      <div className="kpi-value">{stats.highRiskCount}</div>
+                      <div className="kpi-sub">
+                        {stats.moderateRiskCount} Moderate • {stats.lowRiskCount} Low
+                      </div>
+                    </div>
+                    <div className="kpi-icon">
+                      <ShieldAlert size={20} />
+                    </div>
+                  </div>
+
+                  <div className="kpi-card">
+                    <div>
+                      <div className="kpi-label">
+                        {activeActor.role === 'DOCTOR' ? 'Pending Approvals' : 'Staff Accounts (RBAC)'}
+                      </div>
+                      <div className="kpi-value">
+                        {activeActor.role === 'DOCTOR'
+                          ? pendingReviewsCount
+                          : rbacInfo?.users?.length || 7}
+                      </div>
+                      <div className="kpi-sub">
+                        {activeActor.role === 'DOCTOR'
+                          ? 'Active patient orders'
+                          : `${stats.modelInfo?.n_estimators || 110} LightGBM Trees`}
+                      </div>
+                    </div>
+                    <div className="kpi-icon">
+                      <BrainCircuit size={20} />
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* CARE MANAGER DEDICATED DASHBOARD */}
+              {activeActor.role === 'CARE_MANAGER' && (
+                <>
+                  <section className="kpi-grid">
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Assigned Patients</div>
+                        <div className="kpi-value">
+                          {careOverviewData?.kpis?.assignedPatientsCount ?? 0}
+                        </div>
+                        <div className="kpi-sub">Care team linked</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <Users size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Active Care Plans</div>
+                        <div className="kpi-value">
+                          {careOverviewData?.kpis?.activeCarePlansCount ?? 0}
+                        </div>
+                        <div className="kpi-sub">Open coordination notes</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <ClipboardList size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Follow-ups Due</div>
+                        <div className="kpi-value">
+                          {careOverviewData?.kpis?.followUpsDueCount ?? 0}
+                        </div>
+                        <div className="kpi-sub">Scheduled outreach</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <Clock size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Active Alerts</div>
+                        <div className="kpi-value">{alertCounts.activeAlertsCount}</div>
+                        <div className="kpi-sub">Need team coordination</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <Bell size={20} />
+                      </div>
+                    </div>
+                  </section>
+
+                  <IncomingRequestsPanel
+                    activeActor={activeActor}
+                    onOpenPatientProfile={(code) => {
+                      handleSelectPatientCode(code);
+                      setActiveTab('profile');
+                    }}
+                    onChanged={() => loadDashboard(searchQuery)}
+                  />
+
+                  <section className="card">
+                    <div className="card-header">
+                      <h3 className="card-title">
+                        <Users size={18} color="#0f766e" />
+                        Care Coordination Outreach Queue
+                      </h3>
+                      <button
+                        type="button"
+                        className="new-assess-btn"
+                        onClick={() => setActiveTab('alerts')}
+                      >
+                        Open Team Assignment →
+                      </button>
+                    </div>
+                    {(careOverviewData?.alerts || []).filter((a) => a.status !== 'RESOLVED').length === 0 ? (
+                      <div className="trend-empty-inline">
+                        All active patients are assigned and up to date.
+                      </div>
+                    ) : (
+                      <div className="role-queue-grid">
+                        {(careOverviewData?.alerts || [])
+                          .filter((a) => a.status !== 'RESOLVED')
+                          .slice(0, 6)
+                          .map((al) => (
+                            <div key={al.id} className="role-queue-card">
+                              <div className="role-queue-top">
+                                <strong>
+                                  {al.patientName} ({al.patientCode})
+                                </strong>
+                                <span className={`risk-badge ${al.severity === 'HIGH' ? 'HIGH' : 'MODERATE'}`}>
+                                  {al.severity}
+                                </span>
+                              </div>
+                              <p>{al.reason}</p>
+                              <div className="role-queue-actions">
+                                <button
+                                  type="button"
+                                  className="preset-btn"
+                                  onClick={() => {
+                                    handleSelectPatientCode(al.patientCode);
+                                    setActiveTab('profile');
+                                  }}
+                                >
+                                  Open 360° Care Plan
+                                </button>
+                                <button
+                                  type="button"
+                                  className="preset-btn"
+                                  onClick={() => setActiveTab('alerts')}
+                                >
+                                  Assign Team →
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+
+              {/* NURSE DEDICATED TRIAGE DASHBOARD */}
+              {activeActor.role === 'NURSE' && (
+                <>
+                  <IncomingRequestsPanel
+                    activeActor={activeActor}
+                    onOpenPatientProfile={(code) => {
+                      handleSelectPatientCode(code);
+                      setActiveTab('profile');
+                    }}
+                    onChanged={() => loadDashboard(searchQuery)}
+                  />
+
+                  <section className="kpi-grid">
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Alerts to Acknowledge</div>
+                        <div className="kpi-value">
+                          {(careOverviewData?.alerts || []).filter((a) => a.status === 'NEW' || a.status === 'ASSIGNED').length}
+                        </div>
+                        <div className="kpi-sub">Awaiting nurse triage</div>
+                      </div>
+                      <div className="kpi-icon" style={{ color: '#d97706', background: '#fef3c7' }}>
+                        <Bell size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">High-Risk Triage</div>
+                        <div className="kpi-value">{stats.highRiskCount}</div>
+                        <div className="kpi-sub">Immediate monitoring</div>
+                      </div>
+                      <div className="kpi-icon" style={{ color: '#dc2626', background: '#fee2e2' }}>
+                        <ShieldAlert size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Bedside Intakes</div>
+                        <div className="kpi-value">{stats.totalAssessments}</div>
+                        <div className="kpi-sub">Recorded assessments</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <ClipboardList size={20} />
+                      </div>
+                    </div>
+                    <div className="kpi-card">
+                      <div>
+                        <div className="kpi-label">Shift Notifications</div>
+                        <div className="kpi-value">{alertCounts.unreadNotificationsCount}</div>
+                        <div className="kpi-sub">Unread shift alerts</div>
+                      </div>
+                      <div className="kpi-icon">
+                        <HeartPulse size={20} />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <div className="card-header">
+                      <h3 className="card-title">
+                        <HeartPulse size={18} color="#d97706" />
+                        Live Bedside Alert Triage Feed
+                      </h3>
+                      <button
+                        type="button"
+                        className="new-assess-btn"
+                        onClick={() => setActiveTab('calculator')}
+                      >
+                        Start Patient Intake →
+                      </button>
+                    </div>
+                    {(careOverviewData?.alerts || []).filter((a) => a.status !== 'RESOLVED').length === 0 ? (
+                      <div className="trend-empty-inline">
+                        No active alerts awaiting nurse acknowledgement.
+                      </div>
+                    ) : (
+                      <div className="role-queue-grid">
+                        {(careOverviewData?.alerts || [])
+                          .filter((a) => a.status !== 'RESOLVED')
+                          .slice(0, 6)
+                          .map((al) => (
+                            <div key={al.id} className="role-queue-card">
+                              <div className="role-queue-top">
+                                <strong>
+                                  {al.patientName} ({al.patientCode})
+                                </strong>
+                                <span className={`risk-badge ${al.status === 'ACKNOWLEDGED' ? 'LOW' : 'HIGH'}`}>
+                                  {al.status}
+                                </span>
+                              </div>
+                              <p>{al.reason}</p>
+                              <div className="role-queue-actions">
+                                {(al.status === 'NEW' || al.status === 'ASSIGNED') && (
+                                  <button
+                                    type="button"
+                                    className="preset-btn"
+                                    onClick={() => handleQuickAckAlert(al.id)}
+                                  >
+                                    <CheckCircle2 size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+                                    Acknowledge
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="preset-btn"
+                                  onClick={() => {
+                                    handleSelectPatientCode(al.patientCode);
+                                    setActiveTab('profile');
+                                  }}
+                                >
+                                  Add Care Note →
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <VisualizationsPanel assessment={activeResult} />
+                </>
+              )}
+
+              {/* AI Shift Briefing + Visualizations for ADMIN & DOCTOR */}
+              {(activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR') && (
+                <>
+                  {activeActor.role === 'DOCTOR' && (
+                    <IncomingRequestsPanel
+                      activeActor={activeActor}
+                      onOpenPatientProfile={(code) => {
+                        handleSelectPatientCode(code);
+                        setActiveTab('profile');
+                      }}
+                      onChanged={() => loadDashboard(searchQuery)}
+                    />
+                  )}
+                  <section className="card ai-briefing-card">
+                    <div className="card-header" style={{ marginBottom: briefing ? '0.75rem' : 0 }}>
+                      <div>
+                        <h3 className="card-title">
+                          <Sparkles size={18} color="#0f766e" />
+                          AI Clinical Shift Briefing (Cohort Radar)
+                        </h3>
+                        <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+                          Real-time NVIDIA NIM triage across all MySQL patients, rising trends &amp; active alerts.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="new-assess-btn"
+                        disabled={briefingLoading || stats.totalAssessments === 0}
+                        onClick={handleGenerateCohortBriefing}
+                      >
+                        <Sparkles size={14} />
+                        {briefingLoading
+                          ? 'Analyzing Cohort...'
+                          : briefing
+                          ? 'Refresh AI Briefing'
+                          : 'Generate AI Shift Briefing'}
+                      </button>
+                    </div>
+
+                    {briefingError && (
+                      <div className="alert-banner" style={{ marginTop: '0.65rem' }}>
+                        <span>{briefingError}</span>
+                      </div>
+                    )}
+
+                    {briefing && (
+                      <div className="ai-briefing-body">
+                        <div className="ai-briefing-head">
+                          <strong>{briefing.headline}</strong>
+                          <span className="field-tag">{briefing.engine_source}</span>
+                        </div>
+                        <p className="ai-briefing-narrative">{briefing.briefing_summary}</p>
+
+                        <div className="ai-briefing-cols">
+                          <div>
+                            <div className="section-heading" style={{ marginTop: 0 }}>
+                              Priority Outreach Queue
+                            </div>
+                            <div className="ai-briefing-queue">
+                              {(briefing.priority_queue || []).map((item, idx) => (
+                                <button
+                                  key={`${item.patientCode}-${idx}`}
+                                  type="button"
+                                  className="ai-briefing-qitem"
+                                  onClick={() => {
+                                    if (item.patientCode) {
+                                      handleSelectPatientCode(item.patientCode);
+                                      setActiveTab('profile');
+                                    }
+                                  }}
+                                >
+                                  <div className="ai-briefing-qtop">
+                                    <strong>{item.patientName}</strong>
+                                    <span className={`risk-badge ${item.urgency === 'HIGH' ? 'HIGH' : 'MODERATE'}`}>
+                                      {item.urgency}
+                                    </span>
+                                  </div>
+                                  <span>{item.action}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="section-heading" style={{ marginTop: 0 }}>
+                              Cross-Cohort Clinical Patterns
+                            </div>
+                            <ul className="ai-briefing-patterns">
+                              {(briefing.cohort_patterns || []).map((pat, idx) => (
+                                <li key={idx}>{pat}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
+                  <VisualizationsPanel assessment={activeResult} />
+                </>
+              )}
             </>
           )}
 
-          {activeTab === 'calculator' && (
+          {effectiveTab === 'teamselect' && (
+            <PatientSelectionPortal
+              activeActor={activeActor}
+              mode="full"
+              onNavigateTab={setActiveTab}
+              onRequestsChanged={() => loadDashboard(searchQuery)}
+            />
+          )}
+
+          {effectiveTab === 'calculator' && (
         <section className="workspace-grid">
           <div className="card">
             <div className="card-header">
@@ -817,6 +1572,118 @@ export default function App() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="ai-extract-box">
+              <div className="ai-extract-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <FileText size={16} color="#0f766e" />
+                  <strong>AI Clinical Note &amp; Discharge Extractor (NVIDIA NIM)</strong>
+                </div>
+                <div className="preset-row">
+                  {NOTE_SAMPLES.map((s) => (
+                    <button
+                      key={s.label}
+                      type="button"
+                      className="preset-btn"
+                      onClick={() => {
+                        setNoteText(s.text);
+                        setExtractError('');
+                      }}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                  <label className="preset-btn" style={{ cursor: 'pointer' }}>
+                    <Upload size={12} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+                    Upload .txt
+                    <input
+                      type="file"
+                      accept=".txt,.md,.csv,.log"
+                      style={{ display: 'none' }}
+                      onChange={handleNoteFileUpload}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <textarea
+                className="ai-extract-textarea"
+                rows={3}
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder="Paste any unstructured doctor note, hospital discharge summary, or referral text — NVIDIA AI will extract clinical entities, red flags, and auto-fill the risk model below..."
+              />
+
+              <div className="ai-extract-actions">
+                <button
+                  type="button"
+                  className="preset-btn"
+                  disabled={extractingNote || submitting}
+                  onClick={() => handleExtractNote(false)}
+                >
+                  <Sparkles size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+                  {extractingNote ? 'Extracting with AI...' : 'Extract & Auto-Fill Form'}
+                </button>
+                <button
+                  type="button"
+                  className="new-assess-btn"
+                  disabled={extractingNote || submitting}
+                  onClick={() => handleExtractNote(true)}
+                >
+                  <Sparkles size={13} />
+                  {extractingNote ? 'Extracting & Scoring...' : 'Extract & Score Immediately'}
+                </button>
+              </div>
+
+              {extractError && (
+                <div className="alert-banner" style={{ marginTop: '0.6rem' }}>
+                  <span>{extractError}</span>
+                </div>
+              )}
+
+              {extractedMeta && (
+                <div className="ai-extract-result">
+                  <div className="ai-extract-summary-row">
+                    <span className="field-tag">{extractedMeta.engine_source}</span>
+                    <span>{extractedMeta.clinical_summary}</span>
+                  </div>
+
+                  {(extractedMeta.conditions_detected?.length > 0 ||
+                    extractedMeta.medications_detected?.length > 0 ||
+                    extractedMeta.red_flags?.length > 0) && (
+                    <div className="ai-extract-chips">
+                      {(extractedMeta.conditions_detected || []).map((c, i) => (
+                        <span key={`c-${i}`} className="ai-entity-chip cond">
+                          Dx: {c}
+                        </span>
+                      ))}
+                      {(extractedMeta.medications_detected || []).map((m, i) => (
+                        <span key={`m-${i}`} className="ai-entity-chip med">
+                          Rx: {m}
+                        </span>
+                      ))}
+                      {(extractedMeta.red_flags || []).map((rf, i) => (
+                        <span key={`rf-${i}`} className="ai-entity-chip flag">
+                          ⚠ {rf}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {extractedMeta.evidence && Object.keys(extractedMeta.evidence).length > 0 && (
+                    <div className="ai-extract-evidence">
+                      {Object.entries(extractedMeta.evidence)
+                        .slice(0, 5)
+                        .map(([k, quote]) => (
+                          <span key={k}>
+                            <strong>{k}:</strong> “{quote}”
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleSubmit}>
@@ -1113,11 +1980,11 @@ export default function App() {
         </section>
         )}
 
-        {activeTab === 'visualizations' && (
+        {effectiveTab === 'visualizations' && (
           <VisualizationsPanel assessment={activeResult} />
         )}
 
-        {activeTab === 'trend' && (
+        {effectiveTab === 'trend' && (
         <RiskTrendPanel
           patients={uniquePatients}
           selectedPatientCode={selectedPatientCode}
@@ -1130,7 +1997,7 @@ export default function App() {
         />
         )}
 
-        {activeTab === 'whatif' && (
+        {effectiveTab === 'whatif' && (
         <WhatIfSimulator
           assessments={allAssessments}
           selectedAssessment={activeResult}
@@ -1144,10 +2011,12 @@ export default function App() {
         />
         )}
 
-        {activeTab === 'recommendations' && (
+        {effectiveTab === 'recommendations' && (
         <RecommendationsPanel
           assessments={allAssessments}
           selectedAssessment={activeResult}
+          perms={perms}
+          activeActor={activeActor}
           onSelectAssessment={(item) => {
             setActiveResult(item);
             if (item.patientCode !== selectedPatientCode) {
@@ -1167,8 +2036,10 @@ export default function App() {
         />
         )}
 
-        {activeTab === 'alerts' && (
+        {effectiveTab === 'alerts' && (
         <AlertsCareTeamsPanel
+          activeActor={activeActor}
+          onSwitchActor={handleSelectRbacActor}
           onOpenPatientProfile={(code) => {
             setSelectedPatientCode(code);
             loadPatientTrend(code);
@@ -1187,12 +2058,15 @@ export default function App() {
         />
         )}
 
-        {activeTab === 'profile' && (
+        {effectiveTab === 'profile' && (
         <PatientProfile360
           patients={uniquePatients}
           patientCode={selectedPatientCode || uniquePatients[0]?.patientCode || ''}
+          perms={perms}
           onSelectPatientCode={(code) => handleSelectPatientCode(code)}
-          onBackToPatients={() => setActiveTab('history')}
+          onBackToPatients={() =>
+            setActiveTab(isTabAllowedForRole('history', activeActor.role) ? 'history' : 'dashboard')
+          }
           onNewAssessmentForPatient={(prof) => {
             setForm((prev) => ({
               ...prev,
@@ -1201,23 +2075,42 @@ export default function App() {
               age: prof.age,
               gender: prof.gender,
             }));
-            setActiveTab('calculator');
+            setActiveTab(isTabAllowedForRole('calculator', activeActor.role) ? 'calculator' : 'whatif');
           }}
           onInspectAssessment={(item) => {
             setActiveResult(item);
-            setActiveTab('calculator');
+            if (isTabAllowedForRole('calculator', activeActor.role)) {
+              setActiveTab('calculator');
+            }
           }}
           onOpenRecommendations={(item) => {
             setActiveResult(item);
-            setActiveTab('recommendations');
+            if (isTabAllowedForRole('recommendations', activeActor.role)) {
+              setActiveTab('recommendations');
+            }
           }}
         />
         )}
 
-        {activeTab === 'conversation' && (
+        {effectiveTab === 'ailab' && (
+        <AiClinicalLab
+          assessments={allAssessments}
+          selectedAssessment={activeResult}
+          onSelectAssessment={(item) => {
+            setActiveResult(item);
+            if (item.patientCode !== selectedPatientCode) {
+              setSelectedPatientCode(item.patientCode);
+              loadPatientTrend(item.patientCode);
+            }
+          }}
+        />
+        )}
+
+        {effectiveTab === 'conversation' && (
         <RecordConversationPanel
           activePatient={activeResult}
           patients={uniquePatients}
+          perms={perms}
           onOpenPatientProfile={(code) => {
             handleSelectPatientCode(code);
             setActiveTab('profile');
@@ -1225,9 +2118,36 @@ export default function App() {
         />
         )}
 
-        {activeTab === 'monitoring' && <ModelMonitoringDashboard />}
+        {effectiveTab === 'monitoring' &&
+          (perms.MODEL_MONITORING_VIEW ? (
+            <ModelMonitoringDashboard />
+          ) : (
+            <section className="card rbac-restricted-card">
+              <div className="rbac-restricted-icon">
+                <Lock size={28} color="#92400e" />
+              </div>
+              <h3>Access Restricted by Role-Based Access Control</h3>
+              <p>
+                Signed in as <strong>{activeActor.fullName}</strong> (
+                <span className={`rbac-role-badge role-${activeActor.role}`}>
+                  {activeActor.role}
+                </span>
+                ). Viewing <strong>Model Performance &amp; Fairness</strong> requires{' '}
+                <strong>ADMIN</strong> or <strong>DOCTOR</strong> permission (
+                <code>MODEL_MONITORING_VIEW</code>).
+              </p>
+              <button
+                type="button"
+                className="new-assess-btn"
+                onClick={() => setStaffModalOpen(true)}
+              >
+                <Shield size={15} />
+                Switch Staff Role
+              </button>
+            </section>
+          ))}
 
-        {(activeTab === 'dashboard' || activeTab === 'history') && (
+        {(effectiveTab === 'history' || (effectiveTab === 'dashboard' && activeActor.role === 'ADMIN')) && (
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">
@@ -1315,10 +2235,20 @@ export default function App() {
                         <button
                           type="button"
                           className="icon-btn"
-                          title="Delete assessment"
-                          onClick={(e) => handleDelete(e, row.id)}
+                          disabled={!perms.ASSESSMENT_DELETE}
+                          title={
+                            perms.ASSESSMENT_DELETE
+                              ? 'Delete assessment'
+                              : 'Restricted: requires ADMIN role (ASSESSMENT_DELETE)'
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (perms.ASSESSMENT_DELETE) {
+                              handleDelete(e, row.id);
+                            }
+                          }}
                         >
-                          <Trash2 size={15} />
+                          {perms.ASSESSMENT_DELETE ? <Trash2 size={15} /> : <Lock size={14} />}
                         </button>
                       </td>
                     </tr>
@@ -1331,6 +2261,116 @@ export default function App() {
         )}
         </main>
       </div>
+
+      {staffModalOpen && (
+        <div
+          className="rbac-modal-backdrop"
+          onClick={() => setStaffModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Staff Login and Role Switcher"
+        >
+          <div className="rbac-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="rbac-modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <div className="rbac-shield-icon">
+                  <Shield size={18} color="#0f766e" />
+                </div>
+                <div>
+                  <h3>Staff Sign-In &amp; Role Switcher (RBAC)</h3>
+                  <p>
+                    Select a staff profile to enforce permissions across all pages and APIs.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setStaffModalOpen(false)}
+                aria-label="Close role switcher"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="rbac-modal-body">
+              <div className="rbac-staff-grid">
+                {(rbacInfo?.users?.length
+                  ? rbacInfo.users
+                  : [
+                      { id: 1, fullName: 'Admin Coordinator', role: 'ADMIN', specialty: 'Clinical Operations', email: 'admin@risklens.health' },
+                      { id: 2, fullName: 'Dr. Karthik S', role: 'DOCTOR', specialty: 'Cardiology', email: 'karthik.s@risklens.health' },
+                      { id: 3, fullName: 'Nurse Divya R', role: 'NURSE', specialty: 'Chronic Care Monitoring', email: 'divya.r@risklens.health' },
+                      { id: 4, fullName: 'Arun P', role: 'CARE_MANAGER', specialty: 'Care Coordination', email: 'arun.p@risklens.health' },
+                    ]
+                ).map((u) => {
+                  const isCurrent =
+                    u.fullName === activeActor.fullName && u.role === activeActor.role;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      className={`rbac-staff-card ${isCurrent ? 'active' : ''}`}
+                      onClick={() => handleSelectRbacActor(u)}
+                    >
+                      <div className="rbac-staff-top">
+                        <strong>{u.fullName}</strong>
+                        <span className={`rbac-role-badge role-${u.role}`}>{u.role}</span>
+                      </div>
+                      <div className="rbac-staff-meta">
+                        {u.specialty || 'Clinical Staff'} • {u.email}
+                      </div>
+                      <div className="rbac-staff-foot">
+                        {isCurrent ? 'Active Session' : 'Sign In as Role →'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rbac-modal-perms">
+                <div className="rbac-dir-title">
+                  Accessible Pages for {activeActor.role} ({(ROLE_ALLOWED_TABS[activeActor.role] || []).length} / {NAV_ITEMS.length})
+                </div>
+                <div className="rbac-perm-pills" style={{ marginBottom: '0.65rem' }}>
+                  {NAV_ITEMS.map((item) => {
+                    const allowed = isTabAllowedForRole(item.id, activeActor.role);
+                    return (
+                      <span
+                        key={item.id}
+                        className={`rbac-perm-pill ${allowed ? 'allow' : 'deny'}`}
+                      >
+                        {allowed ? '✓' : '🔒'} {item.label}
+                      </span>
+                    );
+                  })}
+                </div>
+                <div className="rbac-dir-title">
+                  Active Role Permissions ({activeActor.role})
+                </div>
+                <div className="rbac-perm-pills">
+                  {Object.entries(perms).map(([key, allowed]) => (
+                    <span
+                      key={key}
+                      className={`rbac-perm-pill ${allowed ? 'allow' : 'deny'}`}
+                    >
+                      {allowed ? '✓' : '🔒'} {key.replaceAll('_', ' ')}
+                    </span>
+                  ))}
+                </div>
+                <div style={{ marginTop: '0.85rem', display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="button" className="preset-btn" onClick={handleLogout}>
+                    <LogOut size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
+                    Sign Out to Login Screen
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <PlatformHelpChatbot activeActor={activeActor} onNavigateTab={setActiveTab} />
     </div>
   );
 }

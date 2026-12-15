@@ -15,7 +15,8 @@ public final class CareRbacPolicy {
         ADMIN,
         DOCTOR,
         CARE_MANAGER,
-        NURSE;
+        NURSE,
+        PATIENT;
 
         public static CareRole fromHeader(String raw) {
             if (raw == null || raw.isBlank()) {
@@ -33,13 +34,24 @@ public final class CareRbacPolicy {
     }
 
     public enum CarePermission {
-        VIEW_OVERVIEW("View Alerts, Care Teams & Audit Trail"),
+        VIEW_OVERVIEW("View Clinical Dashboard, Patients & Alerts"),
+        ASSESSMENT_CREATE("Score & Save Patient Assessments"),
+        ASSESSMENT_DELETE("Delete Patient Assessment Records"),
+        SCENARIO_SIMULATE("Run What-If Risk Simulations"),
+        RECOMMENDATION_REVIEW("Approve, Defer & Reset Clinical Recommendations"),
+        PATIENT_CARE_WRITE("Add/Toggle Care Notes & Upload Patient Documents"),
+        PATIENT_RECORD_DELETE("Delete Care Notes & Patient Documents"),
+        MODEL_MONITORING_VIEW("View Model Performance, Fairness & Drift"),
+        CHAT_QUERY("Use AI Patient Record & Voice Conversation"),
+        CHAT_HISTORY_MANAGE("Delete or Clear AI Conversation History"),
         ALERT_ACKNOWLEDGE("Acknowledge Active Alerts"),
         ALERT_RESOLVE("Resolve Clinical Alerts"),
         CARE_TEAM_ASSIGN("Assign Care Teams & Create Care Plans"),
         ALERT_THRESHOLDS("Configure Early Warning Thresholds"),
         NOTIFICATION_READ("Manage Notifications"),
-        ROLE_MANAGE("Manage Staff Roles & Permissions");
+        ROLE_MANAGE("Manage Staff Roles & Permissions"),
+        PATIENT_SELECTION_CREATE("Browse & Select Nurse Care Manager and Doctor"),
+        SELECTION_RESPOND("Accept or Reject Incoming Patient Selection Requests");
 
         private final String description;
 
@@ -56,20 +68,45 @@ public final class CareRbacPolicy {
             CareRole.ADMIN, EnumSet.allOf(CarePermission.class),
             CareRole.CARE_MANAGER, EnumSet.of(
                     CarePermission.VIEW_OVERVIEW,
+                    CarePermission.ASSESSMENT_CREATE,
+                    CarePermission.SCENARIO_SIMULATE,
+                    CarePermission.PATIENT_CARE_WRITE,
+                    CarePermission.CHAT_QUERY,
                     CarePermission.ALERT_ACKNOWLEDGE,
                     CarePermission.CARE_TEAM_ASSIGN,
-                    CarePermission.NOTIFICATION_READ
+                    CarePermission.NOTIFICATION_READ,
+                    CarePermission.SELECTION_RESPOND
             ),
             CareRole.DOCTOR, EnumSet.of(
                     CarePermission.VIEW_OVERVIEW,
+                    CarePermission.ASSESSMENT_CREATE,
+                    CarePermission.SCENARIO_SIMULATE,
+                    CarePermission.RECOMMENDATION_REVIEW,
+                    CarePermission.PATIENT_CARE_WRITE,
+                    CarePermission.PATIENT_RECORD_DELETE,
+                    CarePermission.MODEL_MONITORING_VIEW,
+                    CarePermission.CHAT_QUERY,
+                    CarePermission.CHAT_HISTORY_MANAGE,
                     CarePermission.ALERT_ACKNOWLEDGE,
                     CarePermission.ALERT_RESOLVE,
-                    CarePermission.NOTIFICATION_READ
+                    CarePermission.NOTIFICATION_READ,
+                    CarePermission.SELECTION_RESPOND
             ),
             CareRole.NURSE, EnumSet.of(
                     CarePermission.VIEW_OVERVIEW,
+                    CarePermission.ASSESSMENT_CREATE,
+                    CarePermission.SCENARIO_SIMULATE,
+                    CarePermission.PATIENT_CARE_WRITE,
+                    CarePermission.CHAT_QUERY,
                     CarePermission.ALERT_ACKNOWLEDGE,
-                    CarePermission.NOTIFICATION_READ
+                    CarePermission.NOTIFICATION_READ,
+                    CarePermission.SELECTION_RESPOND
+            ),
+            CareRole.PATIENT, EnumSet.of(
+                    CarePermission.VIEW_OVERVIEW,
+                    CarePermission.CHAT_QUERY,
+                    CarePermission.NOTIFICATION_READ,
+                    CarePermission.PATIENT_SELECTION_CREATE
             )
     );
 
@@ -98,7 +135,7 @@ public final class CareRbacPolicy {
         }
 
         List<Map<String, Object>> matrix = new ArrayList<>();
-        for (CareRole r : List.of(CareRole.ADMIN, CareRole.CARE_MANAGER, CareRole.DOCTOR, CareRole.NURSE)) {
+        for (CareRole r : List.of(CareRole.ADMIN, CareRole.CARE_MANAGER, CareRole.DOCTOR, CareRole.NURSE, CareRole.PATIENT)) {
             Map<String, Boolean> perms = new LinkedHashMap<>();
             for (CarePermission p : CarePermission.values()) {
                 perms.put(p.name(), hasPermission(r, p));
@@ -133,6 +170,7 @@ public final class CareRbacPolicy {
             case CARE_MANAGER -> "Care Manager";
             case DOCTOR -> "Doctor / Physician";
             case NURSE -> "Nurse / Monitoring";
+            case PATIENT -> "Patient Portal";
         };
     }
 }

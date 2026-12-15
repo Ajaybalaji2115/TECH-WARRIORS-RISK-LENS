@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   Info,
+  Lock,
   Mic,
   Paperclip,
   Send,
@@ -164,8 +165,10 @@ const INITIAL_BARS = Array.from({ length: 28 }, (_, i) =>
 export default function RecordConversationPanel({
   activePatient,
   patients,
+  perms,
   onOpenPatientProfile,
 }) {
+  const canManageHistory = perms ? Boolean(perms.CHAT_HISTORY_MANAGE) : true;
   const [focusedPatientCode, setFocusedPatientCode] = useState(
     activePatient?.patientCode || ''
   );
@@ -977,7 +980,7 @@ export default function RecordConversationPanel({
                   {showAllHistory ? 'Show Less' : 'View All'}
                 </button>
               )}
-              {recentQueries.length > 0 && (
+              {recentQueries.length > 0 && canManageHistory && (
                 <button
                   type="button"
                   className="ai-link-btn muted"
@@ -1022,10 +1025,18 @@ export default function RecordConversationPanel({
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Delete query"
-                    onClick={(e) => handleDeleteHistory(e, item.id)}
+                    disabled={!canManageHistory}
+                    title={
+                      canManageHistory
+                        ? 'Delete query'
+                        : 'Restricted: requires ADMIN or DOCTOR role'
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (canManageHistory) handleDeleteHistory(e, item.id);
+                    }}
                   >
-                    <Trash2 size={13} />
+                    {canManageHistory ? <Trash2 size={13} /> : <Lock size={12} />}
                   </button>
                 </div>
               ))

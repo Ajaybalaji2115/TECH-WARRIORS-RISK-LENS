@@ -18,6 +18,7 @@ import com.risklens.repository.PatientCareNoteRepository;
 import com.risklens.repository.RiskAlertRepository;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
@@ -138,6 +139,54 @@ public class RecordConversationService {
 
     public void clearHistory() {
         conversationRepository.deleteAll();
+    }
+
+    public Map<String, Object> generateCohortBriefing() {
+        List<Map<String, Object>> patientContexts = buildPatientCohortContext();
+        Map<String, Object> payload = Map.of("patients", patientContexts);
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/cohort-briefing")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Cohort Briefing service unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> askPlatformHelp(String question, String userRole, List<Map<String, String>> history) {
+        if (question == null || question.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question is required.");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("question", question.trim());
+        payload.put("user_role", userRole != null ? userRole : "PATIENT");
+        payload.put("history", history != null ? history : Collections.emptyList());
+
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/platform-help")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI Platform Help Chatbot unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
     }
 
     private List<Map<String, Object>> buildPatientCohortContext() {

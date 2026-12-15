@@ -181,3 +181,151 @@ def test_record_chat_endpoint():
         assert lang_body["assessment_table"] == []
         assert "tamil" in lang_body["reply"].lower() or "தமிழ்" in lang_body["reply"]
 
+
+def test_optimize_care_path_and_clinical_handoff():
+    with TestClient(app) as client:
+        opt_res = client.post(
+            "/optimize-care-path",
+            json={
+                "age": 72,
+                "previous_visits": 16,
+                "previous_inpatients": 3,
+                "condition_count": 10,
+                "medication_count": 18,
+                "days_since_last_visit": 7,
+                "gender": "M",
+                "target_score": 35.0,
+            },
+        )
+        assert opt_res.status_code == 200
+        opt_body = opt_res.json()
+        assert opt_body["candidates_evaluated"] >= 5
+        assert len(opt_body["options"]) >= 1
+        assert opt_body["options"][0]["projected_score"] <= opt_body["baseline_score"]
+
+        handoff_res = client.post(
+            "/clinical-handoff",
+            json={
+                "language": "en-US",
+                "patient": {
+                    "patientName": "Ramesh Iyer",
+                    "patientCode": "RL-3195",
+                    "age": 72,
+                    "gender": "M",
+                    "riskScore": 73.8,
+                    "riskLevel": "HIGH",
+                    "previousVisits": 16,
+                    "previousInpatients": 3,
+                    "conditionCount": 10,
+                    "medicationCount": 18,
+                    "daysSinceLastVisit": 7,
+                    "riskDrivers": [
+                        {"label": "Active Medications", "contribution": 0.59}
+                    ],
+                    "careNotes": [],
+                    "documents": [],
+                    "recommendations": ["Medication reconciliation within 7 days."],
+                },
+            },
+        )
+        assert handoff_res.status_code == 200
+        h_body = handoff_res.json()
+        assert "situation" in h_body and len(h_body["situation"]) > 10
+        assert "recommendation" in h_body and len(h_body["recommendation"]) > 10
+        assert "patient_friendly_summary" in h_body and len(h_body["patient_friendly_summary"]) > 10
+        assert len(h_body["watchlist"]) >= 1
+
+        ext_res = client.post(
+            "/extract-clinical-note",
+            json={
+                "note_text": "Discharge Summary: Patient Priya Menon (ID RL-4120), 66-year-old female discharged 14 days ago after her 2nd inpatient hospitalization. She has 14 clinic visits, 7 active conditions, and 11 active medications including Furosemide and Lisinopril."
+            },
+        )
+        assert ext_res.status_code == 200
+        ext_body = ext_res.json()
+        assert ext_body["age"] == 66.0
+        assert ext_body["gender"] == "F"
+        assert ext_body["medication_count"] >= 10
+        assert ext_body["previous_inpatients"] == 2
+
+        brief_res = client.post(
+            "/cohort-briefing",
+            json={
+                "patients": [
+                    {
+                        "patientName": "Ramesh Iyer",
+                        "patientCode": "RL-3195",
+                        "age": 72,
+                        "latestScore": 73.8,
+                        "latestLevel": "HIGH",
+                        "medicationCount": 18,
+                        "conditionCount": 10,
+                        "daysSinceLastVisit": 7,
+                    }
+                ]
+            },
+        )
+        assert brief_res.status_code == 200
+        brief_body = brief_res.json()
+        assert len(brief_body["headline"]) > 10
+        assert len(brief_body["priority_queue"]) >= 1
+
+        med_res = client.post(
+            "/med-safety-audit",
+            json={
+                "patient": {
+                    "patientName": "Ramesh Iyer",
+                    "age": 72,
+                    "gender": "M",
+                    "medicationCount": 11,
+                    "conditionCount": 7,
+                    "previousInpatients": 2,
+                    "riskScore": 73.8,
+                },
+                "medications_text": "Furosemide 40mg, Lisinopril 20mg, Spironolactone 25mg, Apixaban 5mg, Aspirin 81mg",
+            },
+        )
+        assert med_res.status_code == 200
+        med_body = med_res.json()
+        assert med_body["polypharmacy_grade"] in {"LOW", "MODERATE", "HIGH", "CRITICAL"}
+        assert len(med_body["interactions"]) >= 1
+
+        fc_res = client.post(
+            "/trajectory-forecast",
+            json={
+                "patient": {
+                    "patientName": "Ramesh Iyer",
+                    "patientCode": "RL-3195",
+                    "age": 72,
+                    "gender": "M",
+                    "previousVisits": 16,
+                    "previousInpatients": 3,
+                    "conditionCount": 10,
+                    "medicationCount": 18,
+                    "daysSinceLastVisit": 7,
+                }
+            },
+        )
+        assert fc_res.status_code == 200
+        fc_body = fc_res.json()
+        assert len(fc_body["horizons"]) == 4
+        assert fc_body["horizons"][3]["day"] == 90
+
+        help_res = client.post(
+            "/platform-help",
+            json={
+                "question": "How do I select my Nurse Care Manager and Doctor?",
+                "user_role": "PATIENT",
+                "history": [],
+            },
+        )
+        assert help_res.status_code == 200
+        help_body = help_res.json()
+        assert "answer" in help_body and len(help_body["answer"]) > 15
+        assert isinstance(help_body["steps"], list) and len(help_body["steps"]) >= 1
+        assert "suggested_page" in help_body
+
+
+
+
+

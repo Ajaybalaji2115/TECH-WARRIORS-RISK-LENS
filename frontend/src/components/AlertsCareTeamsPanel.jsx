@@ -29,6 +29,8 @@ import {
 } from '../api/risklensApi';
 
 export default function AlertsCareTeamsPanel({
+  activeActor: propActor,
+  onSwitchActor,
   onOpenPatientProfile,
   onOverviewChanged,
 }) {
@@ -60,7 +62,8 @@ export default function AlertsCareTeamsPanel({
     missedFollowupDays: 90,
   });
   const [rightBottomTab, setRightBottomTab] = useState('timeline');
-  const [activeActor, setActiveActor] = useState(() => getStoredRbacActor());
+  const [localActor, setLocalActor] = useState(() => getStoredRbacActor());
+  const activeActor = propActor || localActor;
   const [rbacInfo, setRbacInfo] = useState(null);
 
   async function loadOverview() {
@@ -104,7 +107,7 @@ export default function AlertsCareTeamsPanel({
 
   useEffect(() => {
     loadOverview();
-  }, []);
+  }, [activeActor.role, activeActor.fullName]);
 
   function togglePatientSelection(code) {
     setFocusedCode(code);
@@ -151,8 +154,9 @@ export default function AlertsCareTeamsPanel({
         actorName: `${activeActor.fullName} (${activeActor.role})`,
       });
       await loadOverview();
+      setSuccessMsg(`Alert #${alertId} marked as ${status}.`);
     } catch (e2) {
-      setErr(e2.message);
+      setErr(e2.message || `Unable to mark alert as ${status}.`);
     }
   }
 
@@ -160,13 +164,17 @@ export default function AlertsCareTeamsPanel({
     const users = rbacInfo?.users || [];
     const found = users.find((u) => String(u.id) === String(userJsonOrId));
     if (!found) return;
-    const nextActor = { id: found.id, fullName: found.fullName, role: found.role };
-    setActiveActor(nextActor);
-    setStoredRbacActor(nextActor);
+    const nextActor = { id: found.id, fullName: found.fullName, role: found.role, specialty: found.specialty || '' };
+    if (onSwitchActor) {
+      await onSwitchActor(found);
+    } else {
+      setLocalActor(nextActor);
+      setStoredRbacActor(nextActor);
+      await loadOverview();
+    }
     setShowThresholds(false);
     setErr('');
     setSuccessMsg(`Switched active RBAC identity to ${found.fullName} (${found.role}).`);
-    await loadOverview();
   }
 
   async function handleChangeUserRole(userId, newRole) {
@@ -540,11 +548,16 @@ export default function AlertsCareTeamsPanel({
                         </td>
                         <td onClick={(e) => e.stopPropagation()}>
                           <div style={{ display: 'flex', gap: '0.3rem' }}>
-                            {a.status === 'NEW' && (
+                            {(a.status === 'NEW' || a.status === 'ASSIGNED') && (
                               <button
                                 type="button"
                                 className="preset-btn"
                                 disabled={!perms.ALERT_ACKNOWLEDGE}
+                                title={
+                                  perms.ALERT_ACKNOWLEDGE
+                                    ? 'Acknowledge alert'
+                                    : 'Restricted: requires ALERT_ACKNOWLEDGE permission'
+                                }
                                 onClick={() => handleAlertStatus(a.id, 'ACKNOWLEDGED')}
                               >
                                 Ack

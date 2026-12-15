@@ -12,6 +12,7 @@ import com.risklens.repository.PatientDocumentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
@@ -894,6 +895,182 @@ public class RiskAssessmentService {
         if (lower.contains("inpatient") || lower.contains("admission")) return "UTILIZATION";
         if (lower.contains("gap") || lower.contains("outreach") || lower.contains("check-in")) return "FOLLOW_UP";
         return "PREVENTIVE";
+    }
+
+    public Map<String, Object> extractClinicalNote(String noteText) {
+        if (noteText == null || noteText.trim().length() < 10) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Clinical note text must be at least 10 characters.");
+        }
+        Map<String, Object> payload = Map.of("note_text", noteText.trim());
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/extract-clinical-note")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Clinical Note Extractor unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> optimizeCarePath(Long assessmentId, Double targetScore) {
+        PatientAssessment baseline = repository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("age", baseline.getAge());
+        payload.put("gender", baseline.getGender());
+        payload.put("previous_visits", baseline.getPreviousVisits());
+        payload.put("previous_inpatients", baseline.getPreviousInpatients());
+        payload.put("condition_count", baseline.getConditionCount());
+        payload.put("medication_count", baseline.getMedicationCount());
+        payload.put("days_since_last_visit", baseline.getDaysSinceLastVisit());
+        payload.put("target_score", targetScore != null ? targetScore : 35.0);
+
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/optimize-care-path")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Care-Path Optimizer unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> generateClinicalHandoff(String patientCode, String language) {
+        PatientProfileResponse profile = getPatientProfile(patientCode);
+        AssessmentResponse latest = profile.latestAssessment();
+        if (latest == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No assessments found for patient");
+        }
+
+        Map<String, Object> patientCtx = new LinkedHashMap<>();
+        patientCtx.put("patientCode", profile.patientCode());
+        patientCtx.put("patientName", profile.patientName());
+        patientCtx.put("age", profile.age());
+        patientCtx.put("gender", profile.gender());
+        patientCtx.put("riskScore", latest.riskScore());
+        patientCtx.put("riskLevel", latest.riskLevel());
+        patientCtx.put("previousVisits", latest.previousVisits());
+        patientCtx.put("previousInpatients", latest.previousInpatients());
+        patientCtx.put("conditionCount", latest.conditionCount());
+        patientCtx.put("medicationCount", latest.medicationCount());
+        patientCtx.put("daysSinceLastVisit", latest.daysSinceLastVisit());
+        patientCtx.put("riskDrivers", latest.riskDrivers());
+        patientCtx.put("recommendations", latest.recommendations());
+        patientCtx.put("careNotes", profile.careNotes());
+        patientCtx.put("documents", profile.documents());
+        if (profile.trend() != null) {
+            patientCtx.put("trendDirection", profile.trend().trendDirection());
+            patientCtx.put("latestDelta", profile.trend().deltaFromPrevious());
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("patient", patientCtx);
+        payload.put("language", language != null && !language.isBlank() ? language : "en-US");
+
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/clinical-handoff")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Clinical Handoff service unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> analyzeMedSafety(Long assessmentId, String medicationsText) {
+        PatientAssessment entity = repository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found"));
+        Map<String, Object> patient = new LinkedHashMap<>();
+        patient.put("patientName", entity.getPatientName());
+        patient.put("patientCode", entity.getPatientCode());
+        patient.put("age", entity.getAge());
+        patient.put("gender", entity.getGender());
+        patient.put("medicationCount", entity.getMedicationCount());
+        patient.put("conditionCount", entity.getConditionCount());
+        patient.put("previousInpatients", entity.getPreviousInpatients());
+        patient.put("riskScore", entity.getRiskScore());
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("patient", patient);
+        payload.put("medications_text", medicationsText != null ? medicationsText : "");
+
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/med-safety-audit")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Medication Safety service unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> forecastTrajectory(String patientCode) {
+        PatientProfileResponse profile = getPatientProfile(patientCode);
+        AssessmentResponse latest = profile.latestAssessment();
+        if (latest == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No assessments found for patient");
+        }
+        Map<String, Object> patient = new LinkedHashMap<>();
+        patient.put("patientName", profile.patientName());
+        patient.put("patientCode", profile.patientCode());
+        patient.put("age", profile.age());
+        patient.put("gender", profile.gender());
+        patient.put("previousVisits", latest.previousVisits());
+        patient.put("previousInpatients", latest.previousInpatients());
+        patient.put("conditionCount", latest.conditionCount());
+        patient.put("medicationCount", latest.medicationCount());
+        patient.put("daysSinceLastVisit", latest.daysSinceLastVisit());
+
+        Map<String, Object> payload = Map.of("patient", patient);
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/trajectory-forecast")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI AI Trajectory Forecaster unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
     }
 
     private String toJson(Object value) {

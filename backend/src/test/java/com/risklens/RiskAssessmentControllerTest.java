@@ -27,6 +27,7 @@ import java.util.Map;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -214,6 +215,105 @@ class RiskAssessmentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.metrics.accuracy").value(0.959))
                 .andExpect(jsonPath("$.live_data_quality.healthStatus").value("Good"));
+    }
+
+    @Test
+    void rbacEnforcesPermissionsAcrossAssessmentsRecommendationsNotesAndMonitoring() throws Exception {
+        RecommendationReviewRequest reviewReq = new RecommendationReviewRequest("APPROVED", "Doctor approved");
+
+        // NURSE & CARE_MANAGER & DOCTOR cannot delete assessments (ADMIN only)
+        mockMvc.perform(delete("/api/assessments/1").header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/assessments/1").header("X-User-Role", "NURSE"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/assessments/1").header("X-User-Role", "ADMIN"))
+                .andExpect(status().isNoContent());
+
+        // NURSE & CARE_MANAGER cannot review recommendations or view model monitoring
+        mockMvc.perform(patch("/api/assessments/1/recommendations/rec-1/review")
+                        .header("X-User-Role", "NURSE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reviewReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/assessments/1/recommendations/rec-1/review")
+                        .header("X-User-Role", "CARE_MANAGER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reviewReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/model/monitoring").header("X-User-Role", "CARE_MANAGER"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/model/monitoring").header("X-User-Role", "NURSE"))
+                .andExpect(status().isForbidden());
+
+        // DOCTOR can review recommendations, view monitoring, and delete notes/documents
+        when(service.getModelMonitoring()).thenReturn(Map.of("metrics", Map.of("accuracy", 0.96)));
+        mockMvc.perform(get("/api/model/monitoring").header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/patients/RL-1001/care-notes/5").header("X-User-Role", "NURSE"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/patients/RL-1001/care-notes/5").header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isNoContent());
+
+        // Unknown role rejected
+        mockMvc.perform(get("/api/stats").header("X-User-Role", "GUEST"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aiOptimizeAndClinicalHandoffEndpointsWorkWithRbac() throws Exception {
+        when(service.optimizeCarePath(1L, 35.0)).thenReturn(Map.of(
+                "baseline_score", 73.8,
+                "options", List.of(Map.of("strategy_name", "Quick Win Intervention", "projected_score", 52.0))
+        ));
+        when(service.generateClinicalHandoff("RL-3195", "en-US")).thenReturn(Map.of(
+                "situation", "Ramesh Iyer presents at HIGH risk.",
+                "engine_source", "NVIDIA_NIM"
+        ));
+
+        mockMvc.perform(post("/api/assessments/1/ai-optimize")
+                        .param("targetScore", "35.0")
+                        .header("X-User-Role", "NURSE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.baseline_score").value(73.8));
+
+        mockMvc.perform(post("/api/patients/RL-3195/ai-handoff")
+                        .param("language", "en-US")
+                        .header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.situation").value("Ramesh Iyer presents at HIGH risk."));
+
+        mockMvc.perform(post("/api/assessments/1/ai-optimize")
+                        .header("X-User-Role", "GUEST"))
+                .andExpect(status().isForbidden());
+
+        when(service.extractClinicalNote("66yo female with 11 meds and 2 inpatient stays"))
+                .thenReturn(Map.of("age", 66.0, "gender", "F", "medication_count", 11));
+        mockMvc.perform(post("/api/assessments/ai-extract")
+                        .header("X-User-Role", "NURSE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"noteText\":\"66yo female with 11 meds and 2 inpatient stays\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.age").value(66.0));
+
+        when(service.analyzeMedSafety(1L, "Furosemide, Lisinopril"))
+                .thenReturn(Map.of("polypharmacy_grade", "HIGH"));
+        when(service.forecastTrajectory("RL-3195"))
+                .thenReturn(Map.of("baseline_score", 73.8, "status_quo_day90", 81.2));
+
+        mockMvc.perform(post("/api/assessments/1/ai-med-safety")
+                        .header("X-User-Role", "CARE_MANAGER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"medicationsText\":\"Furosemide, Lisinopril\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.polypharmacy_grade").value("HIGH"));
+
+        mockMvc.perform(post("/api/patients/RL-3195/ai-forecast")
+                        .header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status_quo_day90").value(81.2));
     }
 }
 

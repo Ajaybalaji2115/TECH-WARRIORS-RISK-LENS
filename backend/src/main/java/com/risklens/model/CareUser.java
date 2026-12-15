@@ -22,6 +22,23 @@ public class CareUser {
     @Column(nullable = false, length = 120)
     private String email;
 
+    private Integer experienceYears;
+
+    @Column(length = 40)
+    private String availabilityStatus; // AVAILABLE, ON_ROUNDS, BUSY
+
+    @Column(length = 400)
+    private String bio;
+
+    @Column(length = 300)
+    private String avatarUrl;
+
+    @Column(length = 40)
+    private String phoneNumber;
+
+    @Column(length = 40)
+    private String patientCode;
+
     public Long getId() {
         return id;
     }
@@ -60,5 +77,53 @@ public class CareUser {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    public Integer getExperienceYears() {
+        return experienceYears;
+    }
+
+    public void setExperienceYears(Integer experienceYears) {
+        this.experienceYears = experienceYears;
+    }
+
+    public String getAvailabilityStatus() {
+        return availabilityStatus;
+    }
+
+    public void setAvailabilityStatus(String availabilityStatus) {
+        this.availabilityStatus = availabilityStatus;
+    }
+
+    public String getBio() {
+        return bio;
+    }
+
+    public void setBio(String bio) {
+        this.bio = bio;
+    }
+
+    public String getAvatarUrl() {
+        return avatarUrl;
+    }
+
+    public void setAvatarUrl(String avatarUrl) {
+        this.avatarUrl = avatarUrl;
+    }
+
+    public String getPhoneNumber() {
+        return phoneNumber;
+    }
+
+    public void setPhoneNumber(String phoneNumber) {
+        this.phoneNumber = phoneNumber;
+    }
+
+    public String getPatientCode() {
+        return patientCode;
+    }
+
+    public void setPatientCode(String patientCode) {
+        this.patientCode = patientCode;
     }
 }

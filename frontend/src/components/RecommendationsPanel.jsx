@@ -7,6 +7,7 @@ import {
   Clock,
   HeartPulse,
   Info,
+  Lock,
   Pill,
   ShieldCheck,
   Sparkles,
@@ -90,9 +91,12 @@ function priorityLabel(priority) {
 export default function RecommendationsPanel({
   assessments,
   selectedAssessment,
+  perms,
+  activeActor,
   onSelectAssessment,
   onAssessmentUpdated,
 }) {
+  const canReview = perms ? Boolean(perms.RECOMMENDATION_REVIEW) : true;
   const [updatingId, setUpdatingId] = useState('');
   const [reviewError, setReviewError] = useState('');
 
@@ -188,6 +192,18 @@ export default function RecommendationsPanel({
       {reviewError && (
         <div className="alert-banner" style={{ marginBottom: '1rem' }}>
           <span>{reviewError}</span>
+        </div>
+      )}
+
+      {!canReview && (
+        <div className="rbac-lock-banner" style={{ marginBottom: '1rem' }}>
+          <Lock size={15} />
+          <span>
+            Signed in as <strong>{activeActor?.fullName || 'Staff'}</strong> (
+            <strong>{activeActor?.role || 'VIEWER'}</strong>). Approving or deferring
+            clinical recommendations is restricted to <strong>ADMIN</strong> or{' '}
+            <strong>DOCTOR</strong> roles.
+          </span>
         </div>
       )}
 
@@ -346,9 +362,15 @@ export default function RecommendationsPanel({
                           <button
                             type="button"
                             className="rec-btn approve"
-                            disabled={isBusy}
+                            disabled={isBusy || !canReview}
+                            title={
+                              canReview
+                                ? 'Approve recommendation'
+                                : 'Restricted: requires ADMIN or DOCTOR role'
+                            }
                             onClick={() => handleReview(rec.id, 'APPROVED')}
                           >
+                            {!canReview && <Lock size={12} style={{ marginRight: '0.25rem' }} />}
                             Approve
                           </button>
                         )}
@@ -356,9 +378,15 @@ export default function RecommendationsPanel({
                           <button
                             type="button"
                             className="rec-btn defer"
-                            disabled={isBusy}
+                            disabled={isBusy || !canReview}
+                            title={
+                              canReview
+                                ? 'Defer recommendation'
+                                : 'Restricted: requires ADMIN or DOCTOR role'
+                            }
                             onClick={() => handleReview(rec.id, 'DEFERRED')}
                           >
+                            {!canReview && <Lock size={12} style={{ marginRight: '0.25rem' }} />}
                             Defer
                           </button>
                         )}
@@ -366,9 +394,15 @@ export default function RecommendationsPanel({
                           <button
                             type="button"
                             className="rec-btn reset"
-                            disabled={isBusy}
+                            disabled={isBusy || !canReview}
+                            title={
+                              canReview
+                                ? 'Reset review status'
+                                : 'Restricted: requires ADMIN or DOCTOR role'
+                            }
                             onClick={() => handleReview(rec.id, 'PENDING_REVIEW')}
                           >
+                            {!canReview && <Lock size={12} style={{ marginRight: '0.25rem' }} />}
                             Reset
                           </button>
                         )}

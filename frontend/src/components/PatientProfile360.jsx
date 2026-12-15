@@ -8,14 +8,17 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   FileText,
   FolderOpen,
   HeartPulse,
   Hospital,
   LayoutGrid,
   LineChart,
+  Lock,
   Pill,
   Plus,
+  Sparkles,
   Stethoscope,
   Trash2,
   Upload,
@@ -27,6 +30,7 @@ import {
   deleteCareNote,
   deletePatientDocument,
   fetchPatientProfile,
+  generateClinicalHandoff,
   toggleCareNote,
 } from '../api/risklensApi';
 
@@ -181,12 +185,15 @@ const SUBTABS = [
 export default function PatientProfile360({
   patients,
   patientCode,
+  perms,
   onSelectPatientCode,
   onBackToPatients,
   onNewAssessmentForPatient,
   onInspectAssessment,
   onOpenRecommendations,
 }) {
+  const canDeleteRecord = perms ? Boolean(perms.PATIENT_RECORD_DELETE) : true;
+  const canWriteCare = perms ? Boolean(perms.PATIENT_CARE_WRITE) : true;
   const [subTab, setSubTab] = useState('overview');
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -204,6 +211,11 @@ export default function PatientProfile360({
   const [docSummary, setDocSummary] = useState('');
   const [docSize, setDocSize] = useState('Clinical Note');
 
+  const [handoffLang, setHandoffLang] = useState('en-US');
+  const [handoffLoading, setHandoffLoading] = useState(false);
+  const [handoffData, setHandoffData] = useState(null);
+  const [handoffCopied, setHandoffCopied] = useState(false);
+
   async function loadProfile(code) {
     if (!code) {
       setProfile(null);
@@ -211,6 +223,7 @@ export default function PatientProfile360({
     }
     setLoading(true);
     setErr('');
+    setHandoffData(null);
     try {
       const data = await fetchPatientProfile(code);
       setProfile(data);
@@ -298,6 +311,58 @@ export default function PatientProfile360({
     } catch (e) {
       setErr(e.message);
     }
+  }
+
+  async function handleGenerateHandoff() {
+    if (!profile) return;
+    setHandoffLoading(true);
+    setErr('');
+    try {
+      const data = await generateClinicalHandoff(profile.patientCode, handoffLang);
+      setHandoffData(data);
+    } catch (e) {
+      setErr(e.message || 'Failed to generate AI SBAR handoff.');
+    } finally {
+      setHandoffLoading(false);
+    }
+  }
+
+  async function handleSaveHandoffToCarePlan() {
+    if (!profile || !handoffData || !canWriteCare) return;
+    try {
+      const details = [
+        `S: ${handoffData.situation}`,
+        `B: ${handoffData.background}`,
+        `A: ${handoffData.assessment}`,
+        `R: ${handoffData.recommendation}`,
+      ].join(' | ');
+      await addCareNote(profile.patientCode, {
+        noteType: 'CARE_PLAN',
+        title: `AI SBAR Handoff (${new Date().toLocaleDateString()})`,
+        details,
+        dueDate: '',
+      });
+      await loadProfile(profile.patientCode);
+    } catch (e) {
+      setErr(e.message || 'Unable to save handoff to care plan.');
+    }
+  }
+
+  function handleCopyHandoff() {
+    if (!handoffData || !profile) return;
+    const text = [
+      `RiskLens SBAR Clinical Handoff — ${profile.patientName} (${profile.patientCode})`,
+      `Situation: ${handoffData.situation}`,
+      `Background: ${handoffData.background}`,
+      `Assessment: ${handoffData.assessment}`,
+      `Recommendation: ${handoffData.recommendation}`,
+      `Watchlist: ${(handoffData.watchlist || []).join('; ')}`,
+      `Patient Summary: ${handoffData.patient_friendly_summary}`,
+    ].join('\n\n');
+    navigator.clipboard?.writeText(text).then(() => {
+      setHandoffCopied(true);
+      setTimeout(() => setHandoffCopied(false), 1800);
+    }).catch(() => null);
   }
 
   if (!patientCode) {
@@ -441,9 +506,103 @@ export default function PatientProfile360({
         })}
       </nav>
 
-      {/* TAB 1: OVERVIEW (6-Card Bento Grid) */}
+      {/* TAB 1: OVERVIEW (6-Card Bento Grid + AI SBAR Handoff) */}
       {subTab === 'overview' && (
-        <div className="p360-bento-grid">
+        <>
+          <section className="card ai-sbar-card">
+            <div className="card-header" style={{ marginBottom: '0.65rem' }}>
+              <div>
+                <h3 className="card-title">
+                  <Sparkles size={18} color="#0f766e" />
+                  AI Clinical SBAR Handoff &amp; Patient Brief
+                </h3>
+                <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+                  Synthesizes LightGBM risk, TreeSHAP drivers, care notes &amp; documents via NVIDIA NIM.
+                </p>
+              </div>
+              <div className="ai-sbar-controls">
+                <select
+                  aria-label="Patient summary language"
+                  value={handoffLang}
+                  onChange={(e) => setHandoffLang(e.target.value)}
+                >
+                  <option value="en-US">English Summary</option>
+                  <option value="ta-IN">தமிழ் (Tamil) Summary</option>
+                  <option value="hi-IN">हिन्दी (Hindi) Summary</option>
+                </select>
+                <button
+                  type="button"
+                  className="new-assess-btn"
+                  disabled={handoffLoading}
+                  onClick={handleGenerateHandoff}
+                >
+                  <Sparkles size={14} />
+                  {handoffLoading ? 'Generating...' : handoffData ? 'Regenerate Brief' : 'Generate AI Handoff'}
+                </button>
+              </div>
+            </div>
+
+            {handoffData && (
+              <div className="ai-sbar-body">
+                <div className="ai-sbar-grid">
+                  <div className="ai-sbar-cell">
+                    <span className="ai-sbar-tag">S — Situation</span>
+                    <p>{handoffData.situation}</p>
+                  </div>
+                  <div className="ai-sbar-cell">
+                    <span className="ai-sbar-tag">B — Background</span>
+                    <p>{handoffData.background}</p>
+                  </div>
+                  <div className="ai-sbar-cell">
+                    <span className="ai-sbar-tag">A — Assessment (SHAP)</span>
+                    <p>{handoffData.assessment}</p>
+                  </div>
+                  <div className="ai-sbar-cell">
+                    <span className="ai-sbar-tag">R — Recommendation</span>
+                    <p>{handoffData.recommendation}</p>
+                  </div>
+                </div>
+
+                {handoffData.watchlist?.length > 0 && (
+                  <div className="ai-sbar-watchlist">
+                    <strong>Red-Flag Watchlist:</strong>
+                    <ul>
+                      {handoffData.watchlist.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="ai-sbar-patient-box">
+                  <div className="ai-sbar-patient-head">
+                    <strong>Patient-Friendly Take-Home Summary</strong>
+                    <span className="field-tag">{handoffData.engine_source}</span>
+                  </div>
+                  <p>{handoffData.patient_friendly_summary}</p>
+                </div>
+
+                <div className="ai-sbar-actions">
+                  <button type="button" className="preset-btn" onClick={handleCopyHandoff}>
+                    <Copy size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+                    {handoffCopied ? 'Copied!' : 'Copy SBAR & Summary'}
+                  </button>
+                  <button
+                    type="button"
+                    className="preset-btn"
+                    disabled={!canWriteCare}
+                    title={canWriteCare ? 'Save as Care Plan note' : 'Restricted: requires PATIENT_CARE_WRITE'}
+                    onClick={handleSaveHandoffToCarePlan}
+                  >
+                    <Plus size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
+                    Save Handoff to Care Plan
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <div className="p360-bento-grid">
           {/* Card 1: Current Risk Assessment */}
           <div className="card p360-bento-card">
             <h3 className="card-title">
@@ -602,6 +761,7 @@ export default function PatientProfile360({
             </div>
           </div>
         </div>
+        </>
       )}
 
       {/* TAB 2: ASSESSMENTS */}
@@ -673,8 +833,18 @@ export default function PatientProfile360({
                       <strong>{n.title}</strong>
                       {n.details && <p>{n.details}</p>}
                     </div>
-                    <button type="button" className="icon-btn" onClick={() => handleDeleteNote(n.id)}>
-                      <Trash2 size={14} />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={!canDeleteRecord}
+                      title={
+                        canDeleteRecord
+                          ? 'Delete record'
+                          : 'Restricted: requires ADMIN or DOCTOR role'
+                      }
+                      onClick={() => handleDeleteNote(n.id)}
+                    >
+                      {canDeleteRecord ? <Trash2 size={14} /> : <Lock size={13} />}
                     </button>
                   </div>
                 ))}
@@ -728,8 +898,18 @@ export default function PatientProfile360({
                       <strong>{n.title}</strong>
                       {n.details && <p>{n.details}</p>}
                     </div>
-                    <button type="button" className="icon-btn" onClick={() => handleDeleteNote(n.id)}>
-                      <Trash2 size={14} />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={!canDeleteRecord}
+                      title={
+                        canDeleteRecord
+                          ? 'Delete record'
+                          : 'Restricted: requires ADMIN or DOCTOR role'
+                      }
+                      onClick={() => handleDeleteNote(n.id)}
+                    >
+                      {canDeleteRecord ? <Trash2 size={14} /> : <Lock size={13} />}
                     </button>
                   </div>
                 ))}
@@ -790,13 +970,24 @@ export default function PatientProfile360({
                       <button
                         type="button"
                         className="preset-btn"
+                        disabled={!canWriteCare}
                         onClick={() => handleToggleNote(n.id)}
                       >
                         <CheckCircle2 size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.2rem' }} />
                         {n.status === 'COMPLETED' ? 'Reopen' : 'Done'}
                       </button>
-                      <button type="button" className="icon-btn" onClick={() => handleDeleteNote(n.id)}>
-                        <Trash2 size={14} />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        disabled={!canDeleteRecord}
+                        title={
+                          canDeleteRecord
+                            ? 'Delete care plan item'
+                            : 'Restricted: requires ADMIN or DOCTOR role'
+                        }
+                        onClick={() => handleDeleteNote(n.id)}
+                      >
+                        {canDeleteRecord ? <Trash2 size={14} /> : <Lock size={13} />}
                       </button>
                     </div>
                   </div>
@@ -860,8 +1051,18 @@ export default function PatientProfile360({
                       </div>
                       {d.summary && <p>{d.summary}</p>}
                     </div>
-                    <button type="button" className="icon-btn" onClick={() => handleDeleteDoc(d.id)}>
-                      <Trash2 size={14} />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={!canDeleteRecord}
+                      title={
+                        canDeleteRecord
+                          ? 'Delete document'
+                          : 'Restricted: requires ADMIN or DOCTOR role'
+                      }
+                      onClick={() => handleDeleteDoc(d.id)}
+                    >
+                      {canDeleteRecord ? <Trash2 size={14} /> : <Lock size={13} />}
                     </button>
                   </div>
                 ))}
