@@ -8,8 +8,10 @@ import {
   ClipboardCheck,
   Clock,
   Info,
+  Lock,
   Mail,
   Send,
+  Shield,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
@@ -17,9 +19,13 @@ import {
   assignCareTeam,
   evaluateAlertsWithThresholds,
   fetchCareTeamOverview,
+  fetchRbacMatrix,
+  getStoredRbacActor,
   markAllNotificationsRead,
   markNotificationRead,
+  setStoredRbacActor,
   updateAlertStatus,
+  updateCareUserRole,
 } from '../api/risklensApi';
 
 export default function AlertsCareTeamsPanel({
@@ -46,7 +52,7 @@ export default function AlertsCareTeamsPanel({
   const [createCarePlan, setCreateCarePlan] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  // Thresholds & Notification Centre
+  // Thresholds & Notification Centre & RBAC
   const [showThresholds, setShowThresholds] = useState(false);
   const [thresholds, setThresholds] = useState({
     highRiskThreshold: 65,
@@ -54,13 +60,19 @@ export default function AlertsCareTeamsPanel({
     missedFollowupDays: 90,
   });
   const [rightBottomTab, setRightBottomTab] = useState('timeline');
+  const [activeActor, setActiveActor] = useState(() => getStoredRbacActor());
+  const [rbacInfo, setRbacInfo] = useState(null);
 
   async function loadOverview() {
     setLoading(true);
     setErr('');
     try {
-      const data = await fetchCareTeamOverview();
+      const [data, rbac] = await Promise.all([
+        fetchCareTeamOverview(),
+        fetchRbacMatrix().catch(() => null),
+      ]);
       setOverview(data);
+      if (rbac) setRbacInfo(rbac);
       onOverviewChanged?.(data);
       if (data.thresholds) {
         setThresholds({
@@ -116,7 +128,7 @@ export default function AlertsCareTeamsPanel({
         nextAction,
         nextActionDate: nextActionDate || null,
         createCarePlan,
-        assignedBy: 'Admin Coordinator',
+        assignedBy: `${activeActor.fullName} (${activeActor.role})`,
       });
       setOverview(updated);
       onOverviewChanged?.(updated);
@@ -131,11 +143,42 @@ export default function AlertsCareTeamsPanel({
   }
 
   async function handleAlertStatus(alertId, status) {
+    setErr('');
+    setSuccessMsg('');
     try {
-      await updateAlertStatus(alertId, { status, actorName: 'Admin Coordinator' });
+      await updateAlertStatus(alertId, {
+        status,
+        actorName: `${activeActor.fullName} (${activeActor.role})`,
+      });
       await loadOverview();
     } catch (e2) {
       setErr(e2.message);
+    }
+  }
+
+  async function handleSwitchActor(userJsonOrId) {
+    const users = rbacInfo?.users || [];
+    const found = users.find((u) => String(u.id) === String(userJsonOrId));
+    if (!found) return;
+    const nextActor = { id: found.id, fullName: found.fullName, role: found.role };
+    setActiveActor(nextActor);
+    setStoredRbacActor(nextActor);
+    setShowThresholds(false);
+    setErr('');
+    setSuccessMsg(`Switched active RBAC identity to ${found.fullName} (${found.role}).`);
+    await loadOverview();
+  }
+
+  async function handleChangeUserRole(userId, newRole) {
+    setErr('');
+    setSuccessMsg('');
+    try {
+      const updatedRbac = await updateCareUserRole(userId, newRole);
+      setRbacInfo(updatedRbac);
+      await loadOverview();
+      setSuccessMsg(`Updated user RBAC role to ${newRole}.`);
+    } catch (e2) {
+      setErr(e2.message || 'Failed to update RBAC role.');
     }
   }
 
@@ -193,6 +236,19 @@ export default function AlertsCareTeamsPanel({
     ? history.filter((h) => h.patientCode === focusedCode)
     : history;
 
+  const perms = rbacInfo?.activePermissions || {
+    VIEW_OVERVIEW: true,
+    ALERT_ACKNOWLEDGE: true,
+    ALERT_RESOLVE: activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR',
+    CARE_TEAM_ASSIGN: activeActor.role === 'ADMIN' || activeActor.role === 'CARE_MANAGER',
+    ALERT_THRESHOLDS: activeActor.role === 'ADMIN',
+    NOTIFICATION_READ: true,
+    ROLE_MANAGE: activeActor.role === 'ADMIN',
+  };
+  const directoryUsers = rbacInfo?.users || [];
+  const roleMatrix = rbacInfo?.roleMatrix || [];
+  const permissionCatalog = rbacInfo?.permissionCatalog || [];
+
   return (
     <div className="act-shell">
       {/* Header */}
@@ -204,8 +260,8 @@ export default function AlertsCareTeamsPanel({
           <div>
             <h2>Alerts &amp; Care Team Assignment</h2>
             <p>
-              Early warning detection for high-risk patients, escalations, and
-              missed follow-ups with clinician-reviewed care team assignment.
+              Role-Based Access Control (RBAC) for early warning alerts, care team
+              assignment, notifications, and audit governance.
             </p>
           </div>
         </div>
@@ -214,10 +270,28 @@ export default function AlertsCareTeamsPanel({
           <button
             type="button"
             className="preset-btn"
+            disabled={!perms.ALERT_THRESHOLDS}
+            title={
+              perms.ALERT_THRESHOLDS
+                ? 'Configure early warning thresholds'
+                : 'Restricted: requires ADMIN role'
+            }
             onClick={() => setShowThresholds((v) => !v)}
           >
-            <SlidersHorizontal size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+            {perms.ALERT_THRESHOLDS ? (
+              <SlidersHorizontal size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+            ) : (
+              <Lock size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+            )}
             Thresholds
+          </button>
+          <button
+            type="button"
+            className="preset-btn"
+            onClick={() => setRightBottomTab('rbac')}
+          >
+            <Shield size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+            RBAC Matrix
           </button>
           <button
             type="button"
@@ -227,6 +301,60 @@ export default function AlertsCareTeamsPanel({
             <Bell size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
             Notifications ({kpis.unreadNotificationsCount || 0})
           </button>
+        </div>
+      </div>
+
+      {/* RBAC Active Session & Permission Strip */}
+      <div className="card rbac-strip">
+        <div className="rbac-strip-left">
+          <span className="rbac-shield-icon">
+            <Shield size={17} color="#0f766e" />
+          </span>
+          <div>
+            <div className="rbac-actor-line">
+              <strong>Active RBAC Session:</strong>{' '}
+              <span>{activeActor.fullName}</span>
+              <span className={`rbac-role-badge role-${activeActor.role}`}>
+                {activeActor.role}
+              </span>
+            </div>
+            <div className="rbac-perm-pills">
+              <span className={`rbac-perm-pill ${perms.ALERT_ACKNOWLEDGE ? 'allow' : 'deny'}`}>
+                {perms.ALERT_ACKNOWLEDGE ? <Check size={12} /> : <Lock size={12} />} Ack Alerts
+              </span>
+              <span className={`rbac-perm-pill ${perms.ALERT_RESOLVE ? 'allow' : 'deny'}`}>
+                {perms.ALERT_RESOLVE ? <Check size={12} /> : <Lock size={12} />} Resolve Alerts
+              </span>
+              <span className={`rbac-perm-pill ${perms.CARE_TEAM_ASSIGN ? 'allow' : 'deny'}`}>
+                {perms.CARE_TEAM_ASSIGN ? <Check size={12} /> : <Lock size={12} />} Assign Teams
+              </span>
+              <span className={`rbac-perm-pill ${perms.ALERT_THRESHOLDS ? 'allow' : 'deny'}`}>
+                {perms.ALERT_THRESHOLDS ? <Check size={12} /> : <Lock size={12} />} Thresholds
+              </span>
+              <span className={`rbac-perm-pill ${perms.ROLE_MANAGE ? 'allow' : 'deny'}`}>
+                {perms.ROLE_MANAGE ? <Check size={12} /> : <Lock size={12} />} Manage Roles
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rbac-switcher">
+          <label htmlFor="rbac-role-select">Test Role As:</label>
+          <select
+            id="rbac-role-select"
+            value={
+              directoryUsers.find(
+                (u) => u.fullName === activeActor.fullName && u.role === activeActor.role
+              )?.id || ''
+            }
+            onChange={(e) => handleSwitchActor(e.target.value)}
+          >
+            {directoryUsers.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName} — {u.role}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -416,6 +544,7 @@ export default function AlertsCareTeamsPanel({
                               <button
                                 type="button"
                                 className="preset-btn"
+                                disabled={!perms.ALERT_ACKNOWLEDGE}
                                 onClick={() => handleAlertStatus(a.id, 'ACKNOWLEDGED')}
                               >
                                 Ack
@@ -425,8 +554,17 @@ export default function AlertsCareTeamsPanel({
                               <button
                                 type="button"
                                 className="preset-btn"
+                                disabled={!perms.ALERT_RESOLVE}
+                                title={
+                                  perms.ALERT_RESOLVE
+                                    ? 'Resolve alert'
+                                    : 'Restricted: requires DOCTOR or ADMIN role'
+                                }
                                 onClick={() => handleAlertStatus(a.id, 'RESOLVED')}
                               >
+                                {!perms.ALERT_RESOLVE && (
+                                  <Lock size={11} style={{ marginRight: '0.2rem', verticalAlign: 'middle' }} />
+                                )}
                                 Resolve
                               </button>
                             )}
@@ -454,6 +592,15 @@ export default function AlertsCareTeamsPanel({
           </div>
 
           <form onSubmit={handleAssignAndNotify} className="act-assign-form">
+            {!perms.CARE_TEAM_ASSIGN && (
+              <div className="rbac-lock-banner">
+                <Lock size={15} />
+                <span>
+                  Read-only for <strong>{activeActor.role}</strong>: Care team assignment requires{' '}
+                  <strong>ADMIN</strong> or <strong>CARE_MANAGER</strong> role.
+                </span>
+              </div>
+            )}
             <div className="field">
               <label>Assign Doctor *</label>
               <select
@@ -554,10 +701,19 @@ export default function AlertsCareTeamsPanel({
               type="submit"
               className="submit-btn"
               style={{ marginTop: '0.25rem' }}
-              disabled={submitting || selectedCodes.length === 0}
+              disabled={submitting || selectedCodes.length === 0 || !perms.CARE_TEAM_ASSIGN}
+              title={
+                perms.CARE_TEAM_ASSIGN
+                  ? 'Assign selected team and send notifications'
+                  : 'Restricted: requires ADMIN or CARE_MANAGER role'
+              }
             >
-              <Send size={16} />
-              {submitting ? 'Assigning & Notifying...' : 'Assign & Notify'}
+              {perms.CARE_TEAM_ASSIGN ? <Send size={16} /> : <Lock size={16} />}
+              {submitting
+                ? 'Assigning & Notifying...'
+                : perms.CARE_TEAM_ASSIGN
+                ? 'Assign & Notify'
+                : 'Assign Restricted (RBAC)'}
             </button>
 
             <div className="whatif-disclaimer" style={{ marginTop: '0.2rem' }}>
@@ -648,6 +804,8 @@ export default function AlertsCareTeamsPanel({
                 ? `Care Plan & Alerts Timeline${focusedCode ? ` — ${focusedCode}` : ''}`
                 : rightBottomTab === 'audit'
                 ? 'Assignment History (Audit Trail)'
+                : rightBottomTab === 'rbac'
+                ? 'RBAC Permissions & Staff Roles'
                 : 'Notification Centre'}
             </h3>
 
@@ -672,6 +830,13 @@ export default function AlertsCareTeamsPanel({
                 onClick={() => setRightBottomTab('notifications')}
               >
                 Notifications ({kpis.unreadNotificationsCount || 0})
+              </button>
+              <button
+                type="button"
+                className={`preset-btn ${rightBottomTab === 'rbac' ? 'act-tab-on' : ''}`}
+                onClick={() => setRightBottomTab('rbac')}
+              >
+                RBAC ({directoryUsers.length})
               </button>
             </div>
           </div>
@@ -760,6 +925,85 @@ export default function AlertsCareTeamsPanel({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {rightBottomTab === 'rbac' && (
+            <div className="rbac-panel-body">
+              <div className="table-wrap" style={{ marginBottom: '0.9rem' }}>
+                <table className="history-table rbac-matrix-table">
+                  <thead>
+                    <tr>
+                      <th>Role</th>
+                      {permissionCatalog.map((pc) => (
+                        <th key={pc.key} title={pc.description}>
+                          {pc.key.replace('ALERT_', '').replace('CARE_TEAM_', '').replace('_', ' ')}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {roleMatrix.map((row) => (
+                      <tr
+                        key={row.role}
+                        className={row.role === activeActor.role ? 'selected-row' : ''}
+                      >
+                        <td>
+                          <span className={`rbac-role-badge role-${row.role}`}>{row.role}</span>
+                        </td>
+                        {permissionCatalog.map((pc) => (
+                          <td key={pc.key} style={{ textAlign: 'center' }}>
+                            {row.permissions[pc.key] ? (
+                              <CheckCircle2 size={15} color="#16a34a" />
+                            ) : (
+                              <Lock size={14} color="#94a3b8" />
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="rbac-dir-title">
+                Staff Directory &amp; Role Assignment ({perms.ROLE_MANAGE ? 'Admin Editable' : 'View Only'})
+              </div>
+              <div className="table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Staff Member</th>
+                      <th>Specialty</th>
+                      <th>Assigned Role</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {directoryUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td>
+                          <strong>{u.fullName}</strong>
+                          <div className="field-tag">{u.email}</div>
+                        </td>
+                        <td>{u.specialty}</td>
+                        <td>
+                          <select
+                            className="rbac-dir-select"
+                            value={u.role}
+                            disabled={!perms.ROLE_MANAGE}
+                            onChange={(e) => handleChangeUserRole(u.id, e.target.value)}
+                          >
+                            <option value="ADMIN">ADMIN</option>
+                            <option value="DOCTOR">DOCTOR</option>
+                            <option value="CARE_MANAGER">CARE_MANAGER</option>
+                            <option value="NURSE">NURSE</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </section>

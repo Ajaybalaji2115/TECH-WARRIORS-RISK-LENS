@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface CareUserRepository extends JpaRepository<CareUser, Long> {
     List<CareUser> findByRoleOrderByFullNameAsc(String role);
+    List<CareUser> findAllByOrderByFullNameAsc();
 }

@@ -6,6 +6,7 @@ import com.risklens.dto.AssignCareTeamRequest;
 import com.risklens.dto.CareTeamOverviewResponse;
 import com.risklens.model.*;
 import com.risklens.repository.*;
+import com.risklens.security.CareRbacPolicy;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -58,18 +59,23 @@ public class AlertsCareTeamService {
 
     @PostConstruct
     public void seedDefaultStaffIfEmpty() {
-        if (userRepository.count() > 0) {
+        if (userRepository.count() == 0) {
+            List<CareUser> defaults = List.of(
+                    createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health"),
+                    createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health"),
+                    createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health"),
+                    createStaff("Nurse Divya R", "NURSE", "Chronic Care Monitoring", "divya.r@risklens.health"),
+                    createStaff("Nurse Vikram N", "NURSE", "Outpatient Triage", "vikram.n@risklens.health"),
+                    createStaff("Arun P", "CARE_MANAGER", "Care Coordination", "arun.p@risklens.health"),
+                    createStaff("Sneha M", "CARE_MANAGER", "Discharge Follow-up", "sneha.m@risklens.health")
+            );
+            userRepository.saveAll(defaults);
             return;
         }
-        List<CareUser> defaults = List.of(
-                createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health"),
-                createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health"),
-                createStaff("Nurse Divya R", "NURSE", "Chronic Care Monitoring", "divya.r@risklens.health"),
-                createStaff("Nurse Vikram N", "NURSE", "Outpatient Triage", "vikram.n@risklens.health"),
-                createStaff("Arun P", "CARE_MANAGER", "Care Coordination", "arun.p@risklens.health"),
-                createStaff("Sneha M", "CARE_MANAGER", "Discharge Follow-up", "sneha.m@risklens.health")
-        );
-        userRepository.saveAll(defaults);
+        // Ensure at least one ADMIN user exists for RBAC directory
+        if (userRepository.findByRoleOrderByFullNameAsc("ADMIN").isEmpty()) {
+            userRepository.save(createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health"));
+        }
     }
 
     private CareUser createStaff(String name, String role, String specialty, String email) {
@@ -112,6 +118,7 @@ public class AlertsCareTeamService {
         kpis.put("unreadNotificationsCount", unreadNotifs);
 
         Map<String, List<CareUser>> staff = new LinkedHashMap<>();
+        staff.put("admins", userRepository.findByRoleOrderByFullNameAsc("ADMIN"));
         staff.put("doctors", userRepository.findByRoleOrderByFullNameAsc("DOCTOR"));
         staff.put("nurses", userRepository.findByRoleOrderByFullNameAsc("NURSE"));
         staff.put("careManagers", userRepository.findByRoleOrderByFullNameAsc("CARE_MANAGER"));
@@ -344,6 +351,30 @@ public class AlertsCareTeamService {
             n.setDeliveryStatus("READ");
         }
         notificationRepository.saveAll(all);
+    }
+
+    public Map<String, Object> getRbacInfo(String activeRole) {
+        seedDefaultStaffIfEmpty();
+        return CareRbacPolicy.buildRbacSnapshot(activeRole, userRepository.findAllByOrderByFullNameAsc());
+    }
+
+    public Map<String, Object> updateUserRole(Long userId, String rawRole, String actorName) {
+        CareRbacPolicy.CareRole targetRole = CareRbacPolicy.CareRole.fromHeader(rawRole);
+        CareUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        String oldRole = user.getRole();
+        user.setRole(targetRole.name());
+        userRepository.save(user);
+
+        String actor = (actorName != null && !actorName.isBlank()) ? actorName.trim() : "Admin Coordinator";
+        recordHistory(
+                "RBAC",
+                user.getFullName(),
+                "ROLE_UPDATED",
+                actor,
+                "RBAC role changed from " + oldRole + " to " + targetRole.name()
+        );
+        return getRbacInfo("ADMIN");
     }
 
     private void recordHistory(String code, String name, String actionType, String actor, String summary) {

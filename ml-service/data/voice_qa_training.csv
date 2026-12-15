@@ -1,0 +1,397 @@
+query,intent
+Summarize Priya Menon's last three assessments and show her risk trend,PATIENT_SUMMARY
+hey risklens summarize priya menon's last three assessments and show her risk trend,PATIENT_SUMMARY
+please summarize priya menon's last three assessments and show her risk trend,PATIENT_SUMMARY
+Give me a summary of Ajay Balaji's patient record,PATIENT_SUMMARY
+hey risklens give me a summary of ajay balaji's patient record,PATIENT_SUMMARY
+please give me a summary of ajay balaji's patient record,PATIENT_SUMMARY
+How is Priya Menon doing right now,PATIENT_SUMMARY
+hey risklens how is priya menon doing right now,PATIENT_SUMMARY
+please how is priya menon doing right now,PATIENT_SUMMARY
+What is the current risk score for this patient,PATIENT_SUMMARY
+hey risklens what is the current risk score for this patient,PATIENT_SUMMARY
+please what is the current risk score for this patient,PATIENT_SUMMARY
+Tell me about Priya Menon,PATIENT_SUMMARY
+hey risklens tell me about priya menon,PATIENT_SUMMARY
+please tell me about priya menon,PATIENT_SUMMARY
+Show assessment history and risk trend for Ramesh Iyer,PATIENT_SUMMARY
+hey risklens show assessment history and risk trend for ramesh iyer,PATIENT_SUMMARY
+please show assessment history and risk trend for ramesh iyer,PATIENT_SUMMARY
+Pull up the patient overview for RL-2116A5,PATIENT_SUMMARY
+hey risklens pull up the patient overview for rl-2116a5,PATIENT_SUMMARY
+please pull up the patient overview for rl-2116a5,PATIENT_SUMMARY
+What is Ajay's latest score and risk category,PATIENT_SUMMARY
+hey risklens what is ajay's latest score and risk category,PATIENT_SUMMARY
+please what is ajay's latest score and risk category,PATIENT_SUMMARY
+Can you brief me on this patient's status,PATIENT_SUMMARY
+hey risklens can you brief me on this patient's status,PATIENT_SUMMARY
+please can you brief me on this patient's status,PATIENT_SUMMARY
+Read the latest assessment results for this patient,PATIENT_SUMMARY
+hey risklens read the latest assessment results for this patient,PATIENT_SUMMARY
+please read the latest assessment results for this patient,PATIENT_SUMMARY
+How has her risk changed over time,PATIENT_SUMMARY
+hey risklens how has her risk changed over time,PATIENT_SUMMARY
+please how has her risk changed over time,PATIENT_SUMMARY
+Give me a quick clinical status update on the active patient,PATIENT_SUMMARY
+hey risklens give me a quick clinical status update on the active patient,PATIENT_SUMMARY
+please give me a quick clinical status update on the active patient,PATIENT_SUMMARY
+Explain why this assessment is high risk,WHY_RISK
+hey risklens explain why this assessment is high risk,WHY_RISK
+please explain why this assessment is high risk,WHY_RISK
+Why is Priya Menon's risk score high,WHY_RISK
+hey risklens why is priya menon's risk score high,WHY_RISK
+please why is priya menon's risk score high,WHY_RISK
+What caused the risk score to increase,WHY_RISK
+hey risklens what caused the risk score to increase,WHY_RISK
+please what caused the risk score to increase,WHY_RISK
+What are the top SHAP risk drivers for this patient,WHY_RISK
+hey risklens what are the top shap risk drivers for this patient,WHY_RISK
+please what are the top shap risk drivers for this patient,WHY_RISK
+Which factors are pushing up Ajay Balaji's risk,WHY_RISK
+hey risklens which factors are pushing up ajay balaji's risk,WHY_RISK
+please which factors are pushing up ajay balaji's risk,WHY_RISK
+Why did her score jump recently,WHY_RISK
+hey risklens why did her score jump recently,WHY_RISK
+please why did her score jump recently,WHY_RISK
+Explain the key features behind this prediction,WHY_RISK
+hey risklens explain the key features behind this prediction,WHY_RISK
+please explain the key features behind this prediction,WHY_RISK
+What is driving this patient's risk score,WHY_RISK
+hey risklens what is driving this patient's risk score,WHY_RISK
+please what is driving this patient's risk score,WHY_RISK
+Break down the SHAP contributions for this assessment,WHY_RISK
+hey risklens break down the shap contributions for this assessment,WHY_RISK
+please break down the shap contributions for this assessment,WHY_RISK
+Tell me why the model flagged this patient,WHY_RISK
+hey risklens tell me why the model flagged this patient,WHY_RISK
+please tell me why the model flagged this patient,WHY_RISK
+What factors reduced or increased risk here,WHY_RISK
+hey risklens what factors reduced or increased risk here,WHY_RISK
+please what factors reduced or increased risk here,WHY_RISK
+Why is this patient moderate risk instead of low,WHY_RISK
+hey risklens why is this patient moderate risk instead of low,WHY_RISK
+please why is this patient moderate risk instead of low,WHY_RISK
+How many medications and conditions does Priya Menon have,MEDICATIONS_CONDITIONS
+hey risklens how many medications and conditions does priya menon have,MEDICATIONS_CONDITIONS
+please how many medications and conditions does priya menon have,MEDICATIONS_CONDITIONS
+Does this patient have polypharmacy risk,MEDICATIONS_CONDITIONS
+hey risklens does this patient have polypharmacy risk,MEDICATIONS_CONDITIONS
+please does this patient have polypharmacy risk,MEDICATIONS_CONDITIONS
+How many active prescriptions is Ajay taking,MEDICATIONS_CONDITIONS
+hey risklens how many active prescriptions is ajay taking,MEDICATIONS_CONDITIONS
+please how many active prescriptions is ajay taking,MEDICATIONS_CONDITIONS
+Tell me about the patient's chronic conditions and visits,MEDICATIONS_CONDITIONS
+hey risklens tell me about the patient's chronic conditions and visits,MEDICATIONS_CONDITIONS
+please tell me about the patient's chronic conditions and visits,MEDICATIONS_CONDITIONS
+Check inpatient stays and medication count for Priya,MEDICATIONS_CONDITIONS
+hey risklens check inpatient stays and medication count for priya,MEDICATIONS_CONDITIONS
+please check inpatient stays and medication count for priya,MEDICATIONS_CONDITIONS
+How many days since last visit and how many conditions,MEDICATIONS_CONDITIONS
+hey risklens how many days since last visit and how many conditions,MEDICATIONS_CONDITIONS
+please how many days since last visit and how many conditions,MEDICATIONS_CONDITIONS
+What are the clinical input values for this patient,MEDICATIONS_CONDITIONS
+hey risklens what are the clinical input values for this patient,MEDICATIONS_CONDITIONS
+please what are the clinical input values for this patient,MEDICATIONS_CONDITIONS
+How many hospital admissions has she had,MEDICATIONS_CONDITIONS
+hey risklens how many hospital admissions has she had,MEDICATIONS_CONDITIONS
+please how many hospital admissions has she had,MEDICATIONS_CONDITIONS
+Review active medications and disease burden,MEDICATIONS_CONDITIONS
+hey risklens review active medications and disease burden,MEDICATIONS_CONDITIONS
+please review active medications and disease burden,MEDICATIONS_CONDITIONS
+Tell me how many active conditions and drugs are documented,MEDICATIONS_CONDITIONS
+hey risklens tell me how many active conditions and drugs are documented,MEDICATIONS_CONDITIONS
+please tell me how many active conditions and drugs are documented,MEDICATIONS_CONDITIONS
+When was the patient's last clinic visit,MEDICATIONS_CONDITIONS
+hey risklens when was the patient's last clinic visit,MEDICATIONS_CONDITIONS
+please when was the patient's last clinic visit,MEDICATIONS_CONDITIONS
+Check prior visits and inpatient stays,MEDICATIONS_CONDITIONS
+hey risklens check prior visits and inpatient stays,MEDICATIONS_CONDITIONS
+please check prior visits and inpatient stays,MEDICATIONS_CONDITIONS
+What are the clinical recommendations for this patient,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what are the clinical recommendations for this patient,RECOMMENDATIONS_NEXT_STEPS
+please what are the clinical recommendations for this patient,RECOMMENDATIONS_NEXT_STEPS
+What should the clinician do next for Priya Menon,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what should the clinician do next for priya menon,RECOMMENDATIONS_NEXT_STEPS
+please what should the clinician do next for priya menon,RECOMMENDATIONS_NEXT_STEPS
+Give me personalized care recommendations,RECOMMENDATIONS_NEXT_STEPS
+hey risklens give me personalized care recommendations,RECOMMENDATIONS_NEXT_STEPS
+please give me personalized care recommendations,RECOMMENDATIONS_NEXT_STEPS
+What follow-up actions are suggested for Ajay,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what follow-up actions are suggested for ajay,RECOMMENDATIONS_NEXT_STEPS
+please what follow-up actions are suggested for ajay,RECOMMENDATIONS_NEXT_STEPS
+Are there any medication review recommendations,RECOMMENDATIONS_NEXT_STEPS
+hey risklens are there any medication review recommendations,RECOMMENDATIONS_NEXT_STEPS
+please are there any medication review recommendations,RECOMMENDATIONS_NEXT_STEPS
+Tell me the top priority actions for this patient,RECOMMENDATIONS_NEXT_STEPS
+hey risklens tell me the top priority actions for this patient,RECOMMENDATIONS_NEXT_STEPS
+please tell me the top priority actions for this patient,RECOMMENDATIONS_NEXT_STEPS
+What should we approve in the recommendation engine,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what should we approve in the recommendation engine,RECOMMENDATIONS_NEXT_STEPS
+please what should we approve in the recommendation engine,RECOMMENDATIONS_NEXT_STEPS
+What preventive steps are advised,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what preventive steps are advised,RECOMMENDATIONS_NEXT_STEPS
+please what preventive steps are advised,RECOMMENDATIONS_NEXT_STEPS
+Suggest next clinical steps based on SHAP drivers,RECOMMENDATIONS_NEXT_STEPS
+hey risklens suggest next clinical steps based on shap drivers,RECOMMENDATIONS_NEXT_STEPS
+please suggest next clinical steps based on shap drivers,RECOMMENDATIONS_NEXT_STEPS
+What care plan adjustments are recommended,RECOMMENDATIONS_NEXT_STEPS
+hey risklens what care plan adjustments are recommended,RECOMMENDATIONS_NEXT_STEPS
+please what care plan adjustments are recommended,RECOMMENDATIONS_NEXT_STEPS
+How should we manage her high risk score,RECOMMENDATIONS_NEXT_STEPS
+hey risklens how should we manage her high risk score,RECOMMENDATIONS_NEXT_STEPS
+please how should we manage her high risk score,RECOMMENDATIONS_NEXT_STEPS
+Give me clinician action items,RECOMMENDATIONS_NEXT_STEPS
+hey risklens give me clinician action items,RECOMMENDATIONS_NEXT_STEPS
+please give me clinician action items,RECOMMENDATIONS_NEXT_STEPS
+Show patients whose risk score increased,RISING_RISK
+hey risklens show patients whose risk score increased,RISING_RISK
+please show patients whose risk score increased,RISING_RISK
+Which patients had a sudden risk spike,RISING_RISK
+hey risklens which patients had a sudden risk spike,RISING_RISK
+please which patients had a sudden risk spike,RISING_RISK
+List patients getting worse compared to last visit,RISING_RISK
+hey risklens list patients getting worse compared to last visit,RISING_RISK
+please list patients getting worse compared to last visit,RISING_RISK
+Did anyone's risk score escalate recently,RISING_RISK
+hey risklens did anyone's risk score escalate recently,RISING_RISK
+please did anyone's risk score escalate recently,RISING_RISK
+Who has the biggest risk increase right now,RISING_RISK
+hey risklens who has the biggest risk increase right now,RISING_RISK
+please who has the biggest risk increase right now,RISING_RISK
+Find patients with rising risk trends,RISING_RISK
+hey risklens find patients with rising risk trends,RISING_RISK
+please find patients with rising risk trends,RISING_RISK
+Are there any sudden spikes in the cohort,RISING_RISK
+hey risklens are there any sudden spikes in the cohort,RISING_RISK
+please are there any sudden spikes in the cohort,RISING_RISK
+Show me escalating patients,RISING_RISK
+hey risklens show me escalating patients,RISING_RISK
+please show me escalating patients,RISING_RISK
+Which patient jumped into high risk,RISING_RISK
+hey risklens which patient jumped into high risk,RISING_RISK
+please which patient jumped into high risk,RISING_RISK
+Who had a significant score climb,RISING_RISK
+hey risklens who had a significant score climb,RISING_RISK
+please who had a significant score climb,RISING_RISK
+Detect rising risk trends across all patients,RISING_RISK
+hey risklens detect rising risk trends across all patients,RISING_RISK
+please detect rising risk trends across all patients,RISING_RISK
+Tell me whose risk went up,RISING_RISK
+hey risklens tell me whose risk went up,RISING_RISK
+please tell me whose risk went up,RISING_RISK
+Which patients have pending follow-ups,PENDING_FOLLOWUPS
+hey risklens which patients have pending follow-ups,PENDING_FOLLOWUPS
+please which patients have pending follow-ups,PENDING_FOLLOWUPS
+Who has open alerts or unreviewed tasks,PENDING_FOLLOWUPS
+hey risklens who has open alerts or unreviewed tasks,PENDING_FOLLOWUPS
+please who has open alerts or unreviewed tasks,PENDING_FOLLOWUPS
+Show patients waiting for clinician review,PENDING_FOLLOWUPS
+hey risklens show patients waiting for clinician review,PENDING_FOLLOWUPS
+please show patients waiting for clinician review,PENDING_FOLLOWUPS
+Who needs follow-up attention today,PENDING_FOLLOWUPS
+hey risklens who needs follow-up attention today,PENDING_FOLLOWUPS
+please who needs follow-up attention today,PENDING_FOLLOWUPS
+Are there any overdue follow-up tasks or alerts,PENDING_FOLLOWUPS
+hey risklens are there any overdue follow-up tasks or alerts,PENDING_FOLLOWUPS
+please are there any overdue follow-up tasks or alerts,PENDING_FOLLOWUPS
+List patients with pending recommendations or open care notes,PENDING_FOLLOWUPS
+hey risklens list patients with pending recommendations or open care notes,PENDING_FOLLOWUPS
+please list patients with pending recommendations or open care notes,PENDING_FOLLOWUPS
+Which patients still need attention,PENDING_FOLLOWUPS
+hey risklens which patients still need attention,PENDING_FOLLOWUPS
+please which patients still need attention,PENDING_FOLLOWUPS
+Show active early warning alerts,PENDING_FOLLOWUPS
+hey risklens show active early warning alerts,PENDING_FOLLOWUPS
+please show active early warning alerts,PENDING_FOLLOWUPS
+Who has pending care plan items,PENDING_FOLLOWUPS
+hey risklens who has pending care plan items,PENDING_FOLLOWUPS
+please who has pending care plan items,PENDING_FOLLOWUPS
+Any unresolved alerts in the system,PENDING_FOLLOWUPS
+hey risklens any unresolved alerts in the system,PENDING_FOLLOWUPS
+please any unresolved alerts in the system,PENDING_FOLLOWUPS
+Check missed follow-ups and pending reviews,PENDING_FOLLOWUPS
+hey risklens check missed follow-ups and pending reviews,PENDING_FOLLOWUPS
+please check missed follow-ups and pending reviews,PENDING_FOLLOWUPS
+Tell me who requires urgent follow-up,PENDING_FOLLOWUPS
+hey risklens tell me who requires urgent follow-up,PENDING_FOLLOWUPS
+please tell me who requires urgent follow-up,PENDING_FOLLOWUPS
+List high-risk patients in my care team,HIGH_RISK_COHORT
+hey risklens list high-risk patients in my care team,HIGH_RISK_COHORT
+please list high-risk patients in my care team,HIGH_RISK_COHORT
+Show all high risk patients,HIGH_RISK_COHORT
+hey risklens show all high risk patients,HIGH_RISK_COHORT
+please show all high risk patients,HIGH_RISK_COHORT
+How many high risk patients do we currently have,HIGH_RISK_COHORT
+hey risklens how many high risk patients do we currently have,HIGH_RISK_COHORT
+please how many high risk patients do we currently have,HIGH_RISK_COHORT
+Who is currently in the high risk tier,HIGH_RISK_COHORT
+hey risklens who is currently in the high risk tier,HIGH_RISK_COHORT
+please who is currently in the high risk tier,HIGH_RISK_COHORT
+Which patients scored 65 or higher,HIGH_RISK_COHORT
+hey risklens which patients scored 65 or higher,HIGH_RISK_COHORT
+please which patients scored 65 or higher,HIGH_RISK_COHORT
+Find every patient flagged as HIGH risk,HIGH_RISK_COHORT
+hey risklens find every patient flagged as high risk,HIGH_RISK_COHORT
+please find every patient flagged as high risk,HIGH_RISK_COHORT
+Give me the high-risk patient roster,HIGH_RISK_COHORT
+hey risklens give me the high-risk patient roster,HIGH_RISK_COHORT
+please give me the high-risk patient roster,HIGH_RISK_COHORT
+Show me the sickest high risk cases,HIGH_RISK_COHORT
+hey risklens show me the sickest high risk cases,HIGH_RISK_COHORT
+please show me the sickest high risk cases,HIGH_RISK_COHORT
+Who are our top high risk patients,HIGH_RISK_COHORT
+hey risklens who are our top high risk patients,HIGH_RISK_COHORT
+please who are our top high risk patients,HIGH_RISK_COHORT
+Filter cohort for high risk patients only,HIGH_RISK_COHORT
+hey risklens filter cohort for high risk patients only,HIGH_RISK_COHORT
+please filter cohort for high risk patients only,HIGH_RISK_COHORT
+How many patients are high risk,HIGH_RISK_COHORT
+hey risklens how many patients are high risk,HIGH_RISK_COHORT
+please how many patients are high risk,HIGH_RISK_COHORT
+Identify all critical high risk records,HIGH_RISK_COHORT
+hey risklens identify all critical high risk records,HIGH_RISK_COHORT
+please identify all critical high risk records,HIGH_RISK_COHORT
+Generate a summary for the care team,CARE_TEAM_SUMMARY
+hey risklens generate a summary for the care team,CARE_TEAM_SUMMARY
+please generate a summary for the care team,CARE_TEAM_SUMMARY
+Prepare a handoff briefing for the doctor and nurse,CARE_TEAM_SUMMARY
+hey risklens prepare a handoff briefing for the doctor and nurse,CARE_TEAM_SUMMARY
+please prepare a handoff briefing for the doctor and nurse,CARE_TEAM_SUMMARY
+Who is assigned to Priya Menon's care team,CARE_TEAM_SUMMARY
+hey risklens who is assigned to priya menon's care team,CARE_TEAM_SUMMARY
+please who is assigned to priya menon's care team,CARE_TEAM_SUMMARY
+Which doctor and care manager handle this patient,CARE_TEAM_SUMMARY
+hey risklens which doctor and care manager handle this patient,CARE_TEAM_SUMMARY
+please which doctor and care manager handle this patient,CARE_TEAM_SUMMARY
+Create a multidisciplinary care team handoff note,CARE_TEAM_SUMMARY
+hey risklens create a multidisciplinary care team handoff note,CARE_TEAM_SUMMARY
+please create a multidisciplinary care team handoff note,CARE_TEAM_SUMMARY
+Summarize care team assignment and next action,CARE_TEAM_SUMMARY
+hey risklens summarize care team assignment and next action,CARE_TEAM_SUMMARY
+please summarize care team assignment and next action,CARE_TEAM_SUMMARY
+Who is responsible for monitoring Ajay Balaji,CARE_TEAM_SUMMARY
+hey risklens who is responsible for monitoring ajay balaji,CARE_TEAM_SUMMARY
+please who is responsible for monitoring ajay balaji,CARE_TEAM_SUMMARY
+Give me a shift handoff summary for the care team,CARE_TEAM_SUMMARY
+hey risklens give me a shift handoff summary for the care team,CARE_TEAM_SUMMARY
+please give me a shift handoff summary for the care team,CARE_TEAM_SUMMARY
+Is a cardiologist or nurse assigned to this patient,CARE_TEAM_SUMMARY
+hey risklens is a cardiologist or nurse assigned to this patient,CARE_TEAM_SUMMARY
+please is a cardiologist or nurse assigned to this patient,CARE_TEAM_SUMMARY
+Check care team coverage and follow-up date,CARE_TEAM_SUMMARY
+hey risklens check care team coverage and follow-up date,CARE_TEAM_SUMMARY
+please check care team coverage and follow-up date,CARE_TEAM_SUMMARY
+Brief the care team about this patient,CARE_TEAM_SUMMARY
+hey risklens brief the care team about this patient,CARE_TEAM_SUMMARY
+please brief the care team about this patient,CARE_TEAM_SUMMARY
+Generate clinical handoff summary,CARE_TEAM_SUMMARY
+hey risklens generate clinical handoff summary,CARE_TEAM_SUMMARY
+please generate clinical handoff summary,CARE_TEAM_SUMMARY
+How accurate is the RiskLens LightGBM model,MODEL_PERFORMANCE
+hey risklens how accurate is the risklens lightgbm model,MODEL_PERFORMANCE
+please how accurate is the risklens lightgbm model,MODEL_PERFORMANCE
+Tell me about model performance and fairness metrics,MODEL_PERFORMANCE
+hey risklens tell me about model performance and fairness metrics,MODEL_PERFORMANCE
+please tell me about model performance and fairness metrics,MODEL_PERFORMANCE
+What is the ROC AUC and PR AUC of the model,MODEL_PERFORMANCE
+hey risklens what is the roc auc and pr auc of the model,MODEL_PERFORMANCE
+please what is the roc auc and pr auc of the model,MODEL_PERFORMANCE
+Is there any demographic disparity or bias alert,MODEL_PERFORMANCE
+hey risklens is there any demographic disparity or bias alert,MODEL_PERFORMANCE
+please is there any demographic disparity or bias alert,MODEL_PERFORMANCE
+How trustworthy is the AI prediction model,MODEL_PERFORMANCE
+hey risklens how trustworthy is the ai prediction model,MODEL_PERFORMANCE
+please how trustworthy is the ai prediction model,MODEL_PERFORMANCE
+Show model calibration and F1 score,MODEL_PERFORMANCE
+hey risklens show model calibration and f1 score,MODEL_PERFORMANCE
+please show model calibration and f1 score,MODEL_PERFORMANCE
+How many patients was the model trained on,MODEL_PERFORMANCE
+hey risklens how many patients was the model trained on,MODEL_PERFORMANCE
+please how many patients was the model trained on,MODEL_PERFORMANCE
+Give me a summary of model fairness across age and gender,MODEL_PERFORMANCE
+hey risklens give me a summary of model fairness across age and gender,MODEL_PERFORMANCE
+please give me a summary of model fairness across age and gender,MODEL_PERFORMANCE
+What is the test accuracy and Brier score,MODEL_PERFORMANCE
+hey risklens what is the test accuracy and brier score,MODEL_PERFORMANCE
+please what is the test accuracy and brier score,MODEL_PERFORMANCE
+Tell me about the AI model quality metrics,MODEL_PERFORMANCE
+hey risklens tell me about the ai model quality metrics,MODEL_PERFORMANCE
+please tell me about the ai model quality metrics,MODEL_PERFORMANCE
+Check model drift and accuracy,MODEL_PERFORMANCE
+hey risklens check model drift and accuracy,MODEL_PERFORMANCE
+please check model drift and accuracy,MODEL_PERFORMANCE
+How reliable is LightGBM right now,MODEL_PERFORMANCE
+hey risklens how reliable is lightgbm right now,MODEL_PERFORMANCE
+please how reliable is lightgbm right now,MODEL_PERFORMANCE
+Give me an overview of all patient records,COHORT_OVERVIEW
+hey risklens give me an overview of all patient records,COHORT_OVERVIEW
+please give me an overview of all patient records,COHORT_OVERVIEW
+How many patients are tracked in RiskLens,COHORT_OVERVIEW
+hey risklens how many patients are tracked in risklens,COHORT_OVERVIEW
+please how many patients are tracked in risklens,COHORT_OVERVIEW
+Summarize the entire patient cohort,COHORT_OVERVIEW
+hey risklens summarize the entire patient cohort,COHORT_OVERVIEW
+please summarize the entire patient cohort,COHORT_OVERVIEW
+What does the dashboard risk distribution look like,COHORT_OVERVIEW
+hey risklens what does the dashboard risk distribution look like,COHORT_OVERVIEW
+please what does the dashboard risk distribution look like,COHORT_OVERVIEW
+How many low moderate and high risk patients are in the database,COHORT_OVERVIEW
+hey risklens how many low moderate and high risk patients are in the database,COHORT_OVERVIEW
+please how many low moderate and high risk patients are in the database,COHORT_OVERVIEW
+Give me a quick clinic population summary,COHORT_OVERVIEW
+hey risklens give me a quick clinic population summary,COHORT_OVERVIEW
+please give me a quick clinic population summary,COHORT_OVERVIEW
+Overview of current RiskLens MySQL records,COHORT_OVERVIEW
+hey risklens overview of current risklens mysql records,COHORT_OVERVIEW
+please overview of current risklens mysql records,COHORT_OVERVIEW
+Show cohort statistics across all patients,COHORT_OVERVIEW
+hey risklens show cohort statistics across all patients,COHORT_OVERVIEW
+please show cohort statistics across all patients,COHORT_OVERVIEW
+Tell me about all patients in the system,COHORT_OVERVIEW
+hey risklens tell me about all patients in the system,COHORT_OVERVIEW
+please tell me about all patients in the system,COHORT_OVERVIEW
+What is the overall patient risk breakdown,COHORT_OVERVIEW
+hey risklens what is the overall patient risk breakdown,COHORT_OVERVIEW
+please what is the overall patient risk breakdown,COHORT_OVERVIEW
+Summarize today's clinic roster,COHORT_OVERVIEW
+hey risklens summarize today's clinic roster,COHORT_OVERVIEW
+please summarize today's clinic roster,COHORT_OVERVIEW
+Give me the big picture across records,COHORT_OVERVIEW
+hey risklens give me the big picture across records,COHORT_OVERVIEW
+please give me the big picture across records,COHORT_OVERVIEW
+Either I can communicate through Tamil,GENERAL_ASSISTANT
+hey risklens either i can communicate through tamil,GENERAL_ASSISTANT
+please either i can communicate through tamil,GENERAL_ASSISTANT
+Can you speak or understand Tamil,GENERAL_ASSISTANT
+hey risklens can you speak or understand tamil,GENERAL_ASSISTANT
+please can you speak or understand tamil,GENERAL_ASSISTANT
+Can we talk in Tamil or English,GENERAL_ASSISTANT
+hey risklens can we talk in tamil or english,GENERAL_ASSISTANT
+please can we talk in tamil or english,GENERAL_ASSISTANT
+Do you support Tamil voice input,GENERAL_ASSISTANT
+hey risklens do you support tamil voice input,GENERAL_ASSISTANT
+please do you support tamil voice input,GENERAL_ASSISTANT
+Switch language to Tamil or Hindi,GENERAL_ASSISTANT
+hey risklens switch language to tamil or hindi,GENERAL_ASSISTANT
+please switch language to tamil or hindi,GENERAL_ASSISTANT
+What languages can this voice assistant speak,GENERAL_ASSISTANT
+hey risklens what languages can this voice assistant speak,GENERAL_ASSISTANT
+please what languages can this voice assistant speak,GENERAL_ASSISTANT
+Hello RiskLens AI how can you help me,GENERAL_ASSISTANT
+hey risklens hello risklens ai how can you help me,GENERAL_ASSISTANT
+please hello risklens ai how can you help me,GENERAL_ASSISTANT
+Hi what can you do,GENERAL_ASSISTANT
+hey risklens hi what can you do,GENERAL_ASSISTANT
+please hi what can you do,GENERAL_ASSISTANT
+Who are you and how does the voice assistant work,GENERAL_ASSISTANT
+hey risklens who are you and how does the voice assistant work,GENERAL_ASSISTANT
+please who are you and how does the voice assistant work,GENERAL_ASSISTANT
+Thank you for your help,GENERAL_ASSISTANT
+hey risklens thank you for your help,GENERAL_ASSISTANT
+please thank you for your help,GENERAL_ASSISTANT
+Good morning can I ask questions by voice,GENERAL_ASSISTANT
+hey risklens good morning can i ask questions by voice,GENERAL_ASSISTANT
+please good morning can i ask questions by voice,GENERAL_ASSISTANT
+Explain how I can talk to you in another language,GENERAL_ASSISTANT
+hey risklens explain how i can talk to you in another language,GENERAL_ASSISTANT
+please explain how i can talk to you in another language,GENERAL_ASSISTANT

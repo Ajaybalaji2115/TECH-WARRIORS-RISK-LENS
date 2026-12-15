@@ -135,15 +135,65 @@ export async function fetchModelMonitoring() {
   return handleResponse(res);
 }
 
+const RBAC_STORAGE_KEY = 'risklens_rbac_actor';
+
+export function getStoredRbacActor() {
+  try {
+    const raw = localStorage.getItem(RBAC_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.role) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { id: 0, fullName: 'Admin Coordinator', role: 'ADMIN' };
+}
+
+export function setStoredRbacActor(actor) {
+  try {
+    localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(actor));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function rbacHeaders(extra = {}) {
+  const actor = getStoredRbacActor();
+  return {
+    'X-User-Role': actor.role || 'ADMIN',
+    'X-User-Name': actor.fullName || 'Admin Coordinator',
+    ...extra,
+  };
+}
+
 export async function fetchCareTeamOverview() {
-  const res = await fetch(`${API_BASE}/care-teams/overview`);
+  const res = await fetch(`${API_BASE}/care-teams/overview`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchRbacMatrix() {
+  const res = await fetch(`${API_BASE}/care-teams/rbac`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function updateCareUserRole(userId, role) {
+  const res = await fetch(`${API_BASE}/care-teams/users/${userId}/role`, {
+    method: 'PATCH',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ role }),
+  });
   return handleResponse(res);
 }
 
 export async function evaluateAlertsWithThresholds(payload) {
   const res = await fetch(`${API_BASE}/care-teams/evaluate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   return handleResponse(res);
@@ -152,7 +202,7 @@ export async function evaluateAlertsWithThresholds(payload) {
 export async function assignCareTeam(payload) {
   const res = await fetch(`${API_BASE}/care-teams/assign`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   return handleResponse(res);
@@ -161,7 +211,7 @@ export async function assignCareTeam(payload) {
 export async function updateAlertStatus(alertId, payload) {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/status`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   return handleResponse(res);
@@ -170,6 +220,7 @@ export async function updateAlertStatus(alertId, payload) {
 export async function markNotificationRead(id) {
   const res = await fetch(`${API_BASE}/notifications/${id}/read`, {
     method: 'PATCH',
+    headers: rbacHeaders(),
   });
   return handleResponse(res);
 }
@@ -177,6 +228,35 @@ export async function markNotificationRead(id) {
 export async function markAllNotificationsRead() {
   const res = await fetch(`${API_BASE}/notifications/read-all`, {
     method: 'POST',
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function askRecordConversation(payload) {
+  const res = await fetch(`${API_BASE}/chat/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchConversationHistory() {
+  const res = await fetch(`${API_BASE}/chat/history`);
+  return handleResponse(res);
+}
+
+export async function deleteConversationHistoryItem(id) {
+  const res = await fetch(`${API_BASE}/chat/history/${id}`, {
+    method: 'DELETE',
+  });
+  return handleResponse(res);
+}
+
+export async function clearConversationHistory() {
+  const res = await fetch(`${API_BASE}/chat/history`, {
+    method: 'DELETE',
   });
   return handleResponse(res);
 }

@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 import json
 import os
 import warnings
@@ -8,18 +8,22 @@ import warnings
 import joblib
 import numpy as np
 import pandas as pd
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from chat_engine import answer_record_conversation, get_voice_model_info
 from recommendations_engine import (
     StructuredRecommendation,
     generate_structured_recommendations,
+    get_recommendation_engine_info,
 )
 
 os.environ.setdefault("LOKY_MAX_CPU_COUNT", "4")
 
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 MODEL_PATH = Path(os.getenv("RISKLENS_MODEL_PATH", BASE_DIR / "model" / "risklens_model.pkl"))
 MONITORING_PATH = BASE_DIR / "model" / "monitoring_report.json"
 
@@ -141,6 +145,8 @@ def health() -> dict:
         "status": "ok",
         "model_loaded": "model" in model_bundle,
         "model_path": str(MODEL_PATH),
+        "recommendation_engine": get_recommendation_engine_info(),
+        "voice_assistant": get_voice_model_info(),
     }
 
 
@@ -162,6 +168,8 @@ def model_info() -> dict:
         "features": features,
         "feature_importances": importances,
         "metrics": model_bundle.get("metrics", {}),
+        "recommendation_engine": get_recommendation_engine_info(),
+        "voice_assistant": get_voice_model_info(),
     }
 
 
@@ -237,6 +245,9 @@ def predict(payload: PredictionInput) -> PredictionOutput:
         days_since_last_visit=payload.days_since_last_visit,
         risk_level=risk_level,
         shap_map=shap_map,
+        risk_score=risk_score,
+        gender="Female" if is_female else "Male",
+        use_llm=True,
     )
 
     return PredictionOutput(
@@ -249,5 +260,24 @@ def predict(payload: PredictionInput) -> PredictionOutput:
         structured_recommendations=structured,
         model_name="LightGBM (risklens_model.pkl)",
         features_used=features,
+    )
+
+
+class RecordChatInput(BaseModel):
+    query: str = Field(..., min_length=1, max_length=1200)
+    active_patient_code: str | None = None
+    preferred_language: str | None = None
+    patients: list[dict[str, Any]] = Field(default_factory=list)
+    recent_history: list[dict[str, str]] = Field(default_factory=list)
+
+
+@app.post("/chat")
+def chat_with_records(payload: RecordChatInput) -> dict[str, Any]:
+    return answer_record_conversation(
+        query=payload.query,
+        patients=payload.patients,
+        active_patient_code=payload.active_patient_code,
+        preferred_language=payload.preferred_language,
+        recent_history=payload.recent_history,
     )
 

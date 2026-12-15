@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LineChart,
   Menu,
+  MessageSquare,
   Search,
   ShieldAlert,
   Sparkles,
@@ -36,6 +37,7 @@ import {
 import AlertsCareTeamsPanel from './components/AlertsCareTeamsPanel';
 import PatientProfile360 from './components/PatientProfile360';
 import ModelMonitoringDashboard from './components/ModelMonitoringDashboard';
+import RecordConversationPanel from './components/RecordConversationPanel';
 import RiskTrendPanel from './components/RiskTrendPanel';
 import RecommendationsPanel from './components/RecommendationsPanel';
 import SplashLoader3D from './components/SplashLoader3D';
@@ -396,6 +398,11 @@ export default function App() {
       badgeTone: 'danger',
     },
     { id: 'profile', label: 'Patient Profiles', icon: UserCheck },
+    {
+      id: 'conversation',
+      label: 'AI Record Conversation',
+      icon: MessageSquare,
+    },
     { id: 'monitoring', label: 'Model & Fairness', icon: BrainCircuit },
     { id: 'history', label: 'Assessment History', icon: Database },
   ];
@@ -432,6 +439,11 @@ export default function App() {
     profile: {
       title: 'Patient 360° Profile',
       sub: 'Comprehensive view of patient history, risk trends, care plans, and recommendations.',
+    },
+    conversation: {
+      title: 'AI Patient Record Conversation',
+      sub: 'Ask questions about patient records, risk scores, trends and care recommendations using natural language or voice.',
+      beta: true,
     },
     monitoring: {
       title: 'Model Performance & Fairness',
@@ -522,6 +534,16 @@ export default function App() {
             />
             <span>FastAPI ({stats.modelInfo?.model_type || 'LightGBM'})</span>
           </div>
+          <div className="sidebar-status-item">
+            <span
+              className={`dot ${
+                stats.modelInfo?.voice_assistant?.voice_model_loaded
+                  ? 'online'
+                  : 'offline'
+              }`}
+            />
+            <span>Voice &amp; RAG AI</span>
+          </div>
         </div>
       </aside>
 
@@ -537,7 +559,10 @@ export default function App() {
               <Menu size={20} />
             </button>
             <div>
-              <h2 className="dash-page-title">{currentMeta.title}</h2>
+              <div className="dash-title-row">
+                <h2 className="dash-page-title">{currentMeta.title}</h2>
+                {currentMeta.beta && <span className="beta-pill">Beta</span>}
+              </div>
               <p className="dash-page-sub">{currentMeta.sub}</p>
             </div>
           </div>
@@ -1185,6 +1210,17 @@ export default function App() {
           onOpenRecommendations={(item) => {
             setActiveResult(item);
             setActiveTab('recommendations');
+          }}
+        />
+        )}
+
+        {activeTab === 'conversation' && (
+        <RecordConversationPanel
+          activePatient={activeResult}
+          patients={uniquePatients}
+          onOpenPatientProfile={(code) => {
+            handleSelectPatientCode(code);
+            setActiveTab('profile');
           }}
         />
         )}

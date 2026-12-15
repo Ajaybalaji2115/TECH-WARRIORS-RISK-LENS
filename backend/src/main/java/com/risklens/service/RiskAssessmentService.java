@@ -801,7 +801,7 @@ public class RiskAssessmentService {
         return mlReport;
     }
 
-    private AssessmentResponse toResponse(PatientAssessment entity) {
+    public AssessmentResponse toResponse(PatientAssessment entity) {
         List<MlPredictResponse.RiskDriverDto> drivers = fromJson(
                 entity.getRiskDriversJson(),
                 new TypeReference<>() {},

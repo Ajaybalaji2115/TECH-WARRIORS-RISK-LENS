@@ -1,0 +1,19 @@
+{
+  "total_training_samples": 396,
+  "intent_count": 11,
+  "intents": [
+    "CARE_TEAM_SUMMARY",
+    "COHORT_OVERVIEW",
+    "GENERAL_ASSISTANT",
+    "HIGH_RISK_COHORT",
+    "MEDICATIONS_CONDITIONS",
+    "MODEL_PERFORMANCE",
+    "PATIENT_SUMMARY",
+    "PENDING_FOLLOWUPS",
+    "RECOMMENDATIONS_NEXT_STEPS",
+    "RISING_RISK",
+    "WHY_RISK"
+  ],
+  "heldout_accuracy": 0.9659,
+  "cv_5fold_accuracy_mean": 1.0
+}
