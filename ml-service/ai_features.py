@@ -62,7 +62,7 @@ def _call_nvidia_json(system_prompt: str, user_prompt: str, max_tokens: int = 55
                     "temperature": 0.25,
                     "chat_template_kwargs": {"enable_thinking": False},
                 },
-                timeout=10.0 if idx == 0 else 8.0,
+                timeout=14.0 if idx == 0 else 10.0,
             )
             if resp.status_code != 200:
                 logger.warning("NVIDIA NIM %s returned HTTP %s", model_id, resp.status_code)
@@ -382,40 +382,105 @@ def generate_clinical_handoff(
     lang_label = "English"
     if str(language).lower().startswith("ta"):
         lang_label = "Tamil (தமிழ்)"
+        fallback = {
+            "situation": (
+                f"{name} ({code}), வயது {age} ({'பெண்' if gender == 'Female' else 'ஆண்'}), "
+                f"தற்போது {level} அபாய நிலையில் உள்ளார் (மதிப்பெண் {score:.1f}/100{delta_text})."
+            ),
+            "background": (
+                f"மருத்துவப் பதிவில் {conditions} நாள்பட்ட நோய்கள், {meds} மருந்துகள், "
+                f"{visits} முந்தைய வருகைகள், {inpatients} உள்நோயாளி அனுமதிகள் மற்றும் "
+                f"கடைசி வருகைக்குப் பிறகு {gap} நாட்கள் பதிவாகியுள்ளன ({len(open_notes)} நிலுவைப் பணிகள்)."
+            ),
+            "assessment": (
+                f"முக்கிய TreeSHAP அபாயக் காரணிகள்: {drivers_text}. "
+                + (
+                    "அதிக மருந்துகள் மற்றும் தொடர் கண்காணிப்பு தேவைப்படுகிறது."
+                    if score >= 65
+                    else "தொடர் தடுப்பு கண்காணிப்பு மற்றும் மருந்து ஒழுங்குமுறை பரிந்துரைக்கப்படுகிறது."
+                )
+            ),
+            "recommendation": (
+                f"{'7 நாட்களுக்குள்' if level == 'HIGH' else '30 நாட்களுக்குள்'} மருத்துவர் மற்றும் "
+                f"மருத்துவக் குழுவின் நேரடி மதிப்பாய்வு மற்றும் மருந்து பரிசீலனைக்கு ஏற்பாடு செய்யவும்."
+            ),
+            "watchlist": [
+                f"மருந்து சுமையை கண்காணிக்கவும் ({meds} மருந்துகள்)",
+                f"தொடர் வருகை இடைவெளியை கவனிக்கவும் ({gap} நாட்கள்)",
+                f"{len(open_notes)} நிலுவை பராமரிப்புப் பணிகளை மதிப்பாய்வு செய்யவும்"
+                if open_notes
+                else "வழக்கமான மருத்துவ பரிசோதனைகளை உறுதி செய்யவும்",
+            ],
+            "patient_friendly_summary": (
+                f"வணக்கம் {name}, உங்கள் சமீபத்திய உடல்நல மதிப்பீட்டு ஸ்கோர் 100-க்கு {score:.0f} ({level}) ஆகும். "
+                f"உங்கள் {meds} மருந்துகள் மற்றும் {conditions} உடல்நல நிலைகளைக் கருத்தில் கொண்டு மருத்துவர் ஆலோசனையைப் பெறவும்."
+            ),
+            "engine_source": "RULE_BASED",
+            "language": language,
+        }
     elif str(language).lower().startswith("hi"):
         lang_label = "Hindi (हिन्दी)"
-
-    fallback = {
-        "situation": (
-            f"{name} ({code}), {age}y {gender}, currently presents at {level} risk "
-            f"(LightGBM score {score:.1f}/100{delta_text}, trajectory: {trend_dir})."
-        ),
-        "background": (
-            f"Clinical record documents {conditions} active conditions, {meds} active medications, "
-            f"{visits} prior visits, {inpatients} inpatient stays, and {gap} days since last encounter. "
-            f"{len(documents)} clinical document(s) and {len(open_notes)} open care-plan item(s) on file."
-        ),
-        "assessment": (
-            f"Top LightGBM TreeSHAP contributors: {drivers_text}. "
-            + ("Elevated polypharmacy or inpatient burden requires active monitoring." if score >= 65 else "Maintain preventive monitoring and adherence tracking.")
-        ),
-        "recommendation": (
-            recs[0]
-            if recs
-            else f"Schedule follow-up coordination within {'7 days' if level == 'HIGH' else '30 days'} and review open care-plan tasks ({len(open_notes)} pending)."
-        ),
-        "watchlist": [
-            f"Monitor medication burden ({meds} active medications)" if meds >= 8 else "Verify ongoing medication adherence",
-            f"Address follow-up gap ({gap} days since last visit)" if gap >= 60 else "Maintain timely outpatient follow-up cadence",
-            f"Review {len(open_notes)} open care-plan / follow-up task(s)" if open_notes else "Confirm preventive screening schedule",
-        ],
-        "patient_friendly_summary": (
-            f"Hello {name}, your recent health check shows a {level.lower()} care priority score of {score:.0f} out of 100. "
-            f"Your care team is focusing on your {meds} medications, {conditions} health conditions, and keeping regular check-ups every few weeks."
-        ),
-        "engine_source": "RULE_BASED",
-        "language": language,
-    }
+        fallback = {
+            "situation": (
+                f"{name} ({code}), आयु {age} ({'महिला' if gender == 'Female' else 'पुरुष'}), "
+                f"वर्तमान में {level} जोखिम श्रेणी में हैं (स्कोर {score:.1f}/100{delta_text})।"
+            ),
+            "background": (
+                f"क्लिनिकल रिकॉर्ड में {conditions} सक्रिय स्थितियां, {meds} दवाइयां, "
+                f"{visits} पिछली विज़िट, {inpatients} अस्पताल भर्ती और अंतिम विज़िट को {gap} दिन दर्ज हैं।"
+            ),
+            "assessment": (
+                f"प्रमुख TreeSHAP जोखिम कारक: {drivers_text}।"
+            ),
+            "recommendation": (
+                f"{'7 दिनों' if level == 'HIGH' else '30 दिनों'} के भीतर डॉक्टर और केयर टीम के साथ फॉलो-अप व दवा समीक्षा करें।"
+            ),
+            "watchlist": [
+                f"दवाओं की संख्या की निगरानी करें ({meds} सक्रिय दवाइयां)",
+                f"पिछली विज़िट से अंतराल देखें ({gap} दिन)",
+                f"{len(open_notes)} लंबित केयर प्लान कार्यों की समीक्षा करें"
+                if open_notes
+                else "नियमित जांच शेड्यूल सुनिश्चित करें",
+            ],
+            "patient_friendly_summary": (
+                f"नमस्ते {name}, आपकी हालिया स्वास्थ्य जोखिम जांच का स्कोर 100 में से {score:.0f} ({level}) है। "
+                f"कृपया अपनी {meds} दवाइयों और {conditions} स्वास्थ्य स्थितियों की नियमित देखभाल के लिए डॉक्टर से मिलें।"
+            ),
+            "engine_source": "RULE_BASED",
+            "language": language,
+        }
+    else:
+        fallback = {
+            "situation": (
+                f"{name} ({code}), {age}y {gender}, currently presents at {level} risk "
+                f"(LightGBM score {score:.1f}/100{delta_text}, trajectory: {trend_dir})."
+            ),
+            "background": (
+                f"Clinical record documents {conditions} active conditions, {meds} active medications, "
+                f"{visits} prior visits, {inpatients} inpatient stays, and {gap} days since last encounter. "
+                f"{len(documents)} clinical document(s) and {len(open_notes)} open care-plan item(s) on file."
+            ),
+            "assessment": (
+                f"Top LightGBM TreeSHAP contributors: {drivers_text}. "
+                + ("Elevated polypharmacy or inpatient burden requires active monitoring." if score >= 65 else "Maintain preventive monitoring and adherence tracking.")
+            ),
+            "recommendation": (
+                recs[0]
+                if recs
+                else f"Schedule follow-up coordination within {'7 days' if level == 'HIGH' else '30 days'} and review open care-plan tasks ({len(open_notes)} pending)."
+            ),
+            "watchlist": [
+                f"Monitor medication burden ({meds} active medications)" if meds >= 8 else "Verify ongoing medication adherence",
+                f"Address follow-up gap ({gap} days since last visit)" if gap >= 60 else "Maintain timely outpatient follow-up cadence",
+                f"Review {len(open_notes)} open care-plan / follow-up task(s)" if open_notes else "Confirm preventive screening schedule",
+            ],
+            "patient_friendly_summary": (
+                f"Hello {name}, your recent health check shows a {level.lower()} care priority score of {score:.0f} out of 100. "
+                f"Your care team is focusing on your {meds} medications, {conditions} health conditions, and keeping regular check-ups every few weeks."
+            ),
+            "engine_source": "RULE_BASED",
+            "language": language,
+        }
 
     nim_context = {
         "patient": {
@@ -440,25 +505,26 @@ def generate_clinical_handoff(
         ],
         "documents_count": len(documents),
         "recommendations": recs[:4],
-        "patient_summary_language": lang_label,
+        "output_language": lang_label,
     }
 
     parsed, used_model = _call_nvidia_json(
         system_prompt=(
-            "You are RiskLens Clinical Handoff AI. Produce an accurate, concise clinician SBAR handoff "
-            "and a warm patient-friendly take-home summary grounded ONLY in the provided JSON facts. "
-            "Never invent labs, vital signs, or diagnoses not present in the record."
+            "You are RiskLens Clinical Handoff AI. Produce an accurate, concise clinician SBAR handoff, "
+            "a red-flag watchlist, and a warm patient-friendly take-home summary grounded ONLY in the provided JSON facts. "
+            f"IMPORTANT: Write EVERY text field ('situation', 'background', 'assessment', 'recommendation', every item in 'watchlist', AND 'patient_friendly_summary') ENTIRELY in {lang_label}. "
+            "Keep exact patient numbers (like score 73.8, counts, SHAP log-odds numbers) accurate, and never invent labs or diagnoses."
         ),
         user_prompt=(
-            f"Return STRICTLY a JSON object with keys: "
-            f"'situation' (1-2 sentences in English), 'background' (1-2 sentences in English), "
-            f"'assessment' (1-2 sentences citing TreeSHAP drivers in English), "
-            f"'recommendation' (1-2 actionable sentences in English), "
-            f"'watchlist' (array of 3 short strings in English), and "
+            f"Return STRICTLY a valid JSON object written ENTIRELY in {lang_label} with keys: "
+            f"'situation' (1-2 sentences in {lang_label}), 'background' (1-2 sentences in {lang_label}), "
+            f"'assessment' (1-2 sentences citing TreeSHAP drivers in {lang_label}), "
+            f"'recommendation' (1-2 actionable sentences in {lang_label}), "
+            f"'watchlist' (array of 3 short strings in {lang_label}), and "
             f"'patient_friendly_summary' (2-3 plain-language sentences written in {lang_label}):\n"
             + json.dumps(nim_context)
         ),
-        max_tokens=850,
+        max_tokens=1300,
     )
 
     if parsed:

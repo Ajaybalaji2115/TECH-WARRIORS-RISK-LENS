@@ -313,12 +313,13 @@ export default function PatientProfile360({
     }
   }
 
-  async function handleGenerateHandoff() {
+  async function handleGenerateHandoff(langOverride) {
     if (!profile) return;
+    const targetLang = typeof langOverride === 'string' ? langOverride : handoffLang;
     setHandoffLoading(true);
     setErr('');
     try {
-      const data = await generateClinicalHandoff(profile.patientCode, handoffLang);
+      const data = await generateClinicalHandoff(profile.patientCode, targetLang);
       setHandoffData(data);
     } catch (e) {
       setErr(e.message || 'Failed to generate AI SBAR handoff.');
@@ -524,7 +525,13 @@ export default function PatientProfile360({
                 <select
                   aria-label="Patient summary language"
                   value={handoffLang}
-                  onChange={(e) => setHandoffLang(e.target.value)}
+                  onChange={(e) => {
+                    const nextLang = e.target.value;
+                    setHandoffLang(nextLang);
+                    if (handoffData) {
+                      handleGenerateHandoff(nextLang);
+                    }
+                  }}
                 >
                   <option value="en-US">English Summary</option>
                   <option value="ta-IN">தமிழ் (Tamil) Summary</option>
@@ -534,7 +541,7 @@ export default function PatientProfile360({
                   type="button"
                   className="new-assess-btn"
                   disabled={handoffLoading}
-                  onClick={handleGenerateHandoff}
+                  onClick={() => handleGenerateHandoff(handoffLang)}
                 >
                   <Sparkles size={14} />
                   {handoffLoading ? 'Generating...' : handoffData ? 'Regenerate Brief' : 'Generate AI Handoff'}
@@ -546,26 +553,56 @@ export default function PatientProfile360({
               <div className="ai-sbar-body">
                 <div className="ai-sbar-grid">
                   <div className="ai-sbar-cell">
-                    <span className="ai-sbar-tag">S — Situation</span>
+                    <span className="ai-sbar-tag">
+                      {handoffLang === 'ta-IN'
+                        ? 'S — நிலை (Situation)'
+                        : handoffLang === 'hi-IN'
+                        ? 'S — स्थिति (Situation)'
+                        : 'S — Situation'}
+                    </span>
                     <p>{handoffData.situation}</p>
                   </div>
                   <div className="ai-sbar-cell">
-                    <span className="ai-sbar-tag">B — Background</span>
+                    <span className="ai-sbar-tag">
+                      {handoffLang === 'ta-IN'
+                        ? 'B — பின்னணி (Background)'
+                        : handoffLang === 'hi-IN'
+                        ? 'B — पृष्ठभूमि (Background)'
+                        : 'B — Background'}
+                    </span>
                     <p>{handoffData.background}</p>
                   </div>
                   <div className="ai-sbar-cell">
-                    <span className="ai-sbar-tag">A — Assessment (SHAP)</span>
+                    <span className="ai-sbar-tag">
+                      {handoffLang === 'ta-IN'
+                        ? 'A — மதிப்பீடு (SHAP Assessment)'
+                        : handoffLang === 'hi-IN'
+                        ? 'A — आकलन (SHAP Assessment)'
+                        : 'A — Assessment (SHAP)'}
+                    </span>
                     <p>{handoffData.assessment}</p>
                   </div>
                   <div className="ai-sbar-cell">
-                    <span className="ai-sbar-tag">R — Recommendation</span>
+                    <span className="ai-sbar-tag">
+                      {handoffLang === 'ta-IN'
+                        ? 'R — பரிந்துரை (Recommendation)'
+                        : handoffLang === 'hi-IN'
+                        ? 'R — सिफारिश (Recommendation)'
+                        : 'R — Recommendation'}
+                    </span>
                     <p>{handoffData.recommendation}</p>
                   </div>
                 </div>
 
                 {handoffData.watchlist?.length > 0 && (
                   <div className="ai-sbar-watchlist">
-                    <strong>Red-Flag Watchlist:</strong>
+                    <strong>
+                      {handoffLang === 'ta-IN'
+                        ? 'கவனிக்க வேண்டிய எச்சரிக்கைகள் (Red-Flag Watchlist):'
+                        : handoffLang === 'hi-IN'
+                        ? 'चेतावनी बिंदु (Red-Flag Watchlist):'
+                        : 'Red-Flag Watchlist:'}
+                    </strong>
                     <ul>
                       {handoffData.watchlist.map((w, i) => (
                         <li key={i}>{w}</li>
@@ -576,7 +613,13 @@ export default function PatientProfile360({
 
                 <div className="ai-sbar-patient-box">
                   <div className="ai-sbar-patient-head">
-                    <strong>Patient-Friendly Take-Home Summary</strong>
+                    <strong>
+                      {handoffLang === 'ta-IN'
+                        ? 'நோயாளிக்கான எளிய சுருக்கம் (Patient Summary)'
+                        : handoffLang === 'hi-IN'
+                        ? 'रोगी के लिए सरल सारांश (Patient Summary)'
+                        : 'Patient-Friendly Take-Home Summary'}
+                    </strong>
                     <span className="field-tag">{handoffData.engine_source}</span>
                   </div>
                   <p>{handoffData.patient_friendly_summary}</p>
