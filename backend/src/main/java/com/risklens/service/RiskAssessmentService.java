@@ -209,7 +209,7 @@ public class RiskAssessmentService {
         MlPredictResponse scenarioResponse;
         try {
             scenarioResponse = mlRestClient.post()
-                    .uri("/predict")
+                    .uri("/predict?use_llm=false")
                     .body(mlRequest)
                     .retrieve()
                     .body(MlPredictResponse.class);
@@ -1447,7 +1447,7 @@ public class RiskAssessmentService {
             MlPredictResponse mlResponse;
             try {
                 mlResponse = mlRestClient.post()
-                        .uri("/predict")
+                        .uri("/predict?use_llm=false")
                         .body(mlRequest)
                         .retrieve()
                         .body(MlPredictResponse.class);
@@ -1471,7 +1471,9 @@ public class RiskAssessmentService {
             entity.setRiskLevel(mlResponse.riskLevel());
             entity.setModelName(mlResponse.modelName());
             entity.setRiskDriversJson(toJson(mlResponse.riskDrivers()));
-            entity.setRecommendationsJson(toJson(mlResponse.recommendations()));
+            if (entity.getRecommendationsJson() == null || entity.getRecommendationsJson().isBlank()) {
+                entity.setRecommendationsJson(toJson(mlResponse.recommendations()));
+            }
             repository.save(entity);
             updated++;
 

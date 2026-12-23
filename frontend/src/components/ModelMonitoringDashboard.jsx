@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  BrainCircuit,
   CheckCircle2,
   Database,
   Gauge,
-  GitCompare,
-  Layers,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -16,13 +13,12 @@ import {
 import {
   fetchModelMonitoring,
   rescoreAllAssessments,
-  verifyModelConsistency,
 } from '../api/risklensApi';
 
 function CvAccuracyChart({ folds }) {
   if (!folds || folds.length === 0) return null;
   const w = 520;
-  const h = 195;
+  const h = 190;
   const padL = 42;
   const padR = 24;
   const padT = 22;
@@ -30,7 +26,6 @@ function CvAccuracyChart({ folds }) {
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  // Y scale from 0.70 to 1.00
   const yMin = 0.7;
   const yMax = 1.0;
   const toY = (v) => padT + ((yMax - Math.max(yMin, Math.min(yMax, v))) / (yMax - yMin)) * plotH;
@@ -45,14 +40,13 @@ function CvAccuracyChart({ folds }) {
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg">
-      {/* Alert zone below 0.85 threshold */}
       <rect
         x={padL}
         y={thresholdY}
         width={plotW}
         height={padT + plotH - thresholdY}
         fill="#fee2e2"
-        opacity="0.7"
+        opacity="0.5"
       />
       <line
         x1={padL}
@@ -60,16 +54,16 @@ function CvAccuracyChart({ folds }) {
         y1={thresholdY}
         y2={thresholdY}
         stroke="#ef4444"
-        strokeWidth="1.4"
+        strokeWidth="1.2"
         strokeDasharray="4 3"
       />
-      {[0.7, 0.8, 0.85, 0.9, 1.0].map((v) => {
+      {[0.7, 0.85, 1.0].map((v) => {
         const gy = toY(v);
         return (
           <g key={v}>
             <line x1={padL} x2={padL + plotW} y1={gy} y2={gy} stroke="#e2e8f0" strokeWidth="1" />
             <text x={padL - 6} y={gy + 4} textAnchor="end" fontSize="10" fill="#64748b">
-              {v.toFixed(2)}
+              {(v * 100).toFixed(0)}%
             </text>
           </g>
         );
@@ -80,10 +74,11 @@ function CvAccuracyChart({ folds }) {
         strokeWidth="2.8"
         points={poly}
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
       {pts.map((p) => (
         <g key={p.label}>
-          <circle cx={p.x} cy={p.y} r="4.8" fill="#0f766e" stroke="#fff" strokeWidth="1.5" />
+          <circle cx={p.x} cy={p.y} r="4.8" fill="#0f766e" stroke="#fff" strokeWidth="1.8" />
           <text x={p.x} y={p.y - 10} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#0f172a">
             {(p.accuracy * 100).toFixed(1)}%
           </text>
@@ -99,7 +94,7 @@ function CvAccuracyChart({ folds }) {
 function FairnessBarChart({ subgroups }) {
   if (!subgroups || subgroups.length === 0) return null;
   const w = 540;
-  const h = 215;
+  const h = 210;
   const padL = 38;
   const padR = 16;
   const padT = 18;
@@ -112,13 +107,13 @@ function FairnessBarChart({ subgroups }) {
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg">
-      {[0, 0.2, 0.4, 0.6, 0.8, 1.0].map((v) => {
+      {[0, 0.25, 0.5, 0.75, 1.0].map((v) => {
         const gy = padT + (1 - v) * plotH;
         return (
           <g key={v}>
             <line x1={padL} x2={padL + plotW} y1={gy} y2={gy} stroke="#e2e8f0" strokeWidth="1" />
             <text x={padL - 6} y={gy + 4} textAnchor="end" fontSize="10" fill="#64748b">
-              {v.toFixed(1)}
+              {(v * 100).toFixed(0)}%
             </text>
           </g>
         );
@@ -139,22 +134,14 @@ function FairnessBarChart({ subgroups }) {
               const bx = startX + bi * (barW + 2);
               const by = padT + plotH - bh;
               return (
-                <rect
-                  key={bi}
-                  x={bx}
-                  y={by}
-                  width={barW}
-                  height={bh}
-                  rx="2"
-                  fill={b.color}
-                />
+                <rect key={bi} x={bx} y={by} width={barW} height={bh} rx="3" fill={b.color} />
               );
             })}
             <text x={cx} y={padT + plotH + 15} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#0f172a">
               {g.group}
             </text>
             <text x={cx} y={padT + plotH + 28} textAnchor="middle" fontSize="9" fill="#64748b">
-              {g.axis} (n={g.count})
+              n={g.count}
             </text>
           </g>
         );
@@ -166,7 +153,7 @@ function FairnessBarChart({ subgroups }) {
 function CalibrationPlot({ bins }) {
   if (!bins || bins.length === 0) return null;
   const w = 520;
-  const h = 210;
+  const h = 205;
   const padL = 42;
   const padR = 22;
   const padT = 18;
@@ -176,12 +163,11 @@ function CalibrationPlot({ bins }) {
 
   const toX = (p) => padL + p * plotW;
   const toY = (p) => padT + (1 - p) * plotH;
-
   const poly = bins.map((b) => `${toX(b.predicted_prob)},${toY(b.actual_prob)}`).join(' ');
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="trend-svg">
-      {[0, 0.2, 0.4, 0.6, 0.8, 1.0].map((v) => {
+      {[0, 0.25, 0.5, 0.75, 1.0].map((v) => {
         const gy = toY(v);
         const gx = toX(v);
         return (
@@ -189,34 +175,31 @@ function CalibrationPlot({ bins }) {
             <line x1={padL} x2={padL + plotW} y1={gy} y2={gy} stroke="#e2e8f0" strokeWidth="1" />
             <line x1={gx} x2={gx} y1={padT} y2={padT + plotH} stroke="#f1f5f9" strokeWidth="1" />
             <text x={padL - 6} y={gy + 4} textAnchor="end" fontSize="10" fill="#64748b">
-              {v.toFixed(1)}
+              {(v * 100).toFixed(0)}%
             </text>
             <text x={gx} y={padT + plotH + 16} textAnchor="middle" fontSize="10" fill="#64748b">
-              {v.toFixed(1)}
+              {(v * 100).toFixed(0)}%
             </text>
           </g>
         );
       })}
-
-      {/* Perfect calibration diagonal */}
       <line
         x1={toX(0)}
         y1={toY(0)}
         x2={toX(1)}
         y2={toY(1)}
         stroke="#94a3b8"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         strokeDasharray="5 4"
       />
-
       <polyline
         fill="none"
         stroke="#0d9488"
         strokeWidth="2.6"
         points={poly}
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
-
       {bins.map((b) => (
         <circle
           key={b.bin}
@@ -225,12 +208,11 @@ function CalibrationPlot({ bins }) {
           r="4.5"
           fill="#0f766e"
           stroke="#ffffff"
-          strokeWidth="1.4"
+          strokeWidth="1.5"
         />
       ))}
-
       <text x={padL + 10} y={padT + 14} fontSize="10" fill="#64748b">
-        --- Perfect Calibration (y = x)
+        --- Ideal calibration
       </text>
     </svg>
   );
@@ -243,7 +225,7 @@ function DataHealthSemiGauge({ score, status }) {
   const cy = 84;
   const halfCirc = Math.PI * radius;
   const fillLen = (clamped / 100) * halfCirc;
-  const color = clamped >= 85 ? '#16a34a' : clamped >= 60 ? '#d97706' : '#dc2626';
+  const color = clamped >= 85 ? '#059669' : clamped >= 60 ? '#d97706' : '#dc2626';
 
   return (
     <div className="health-gauge-box">
@@ -252,21 +234,21 @@ function DataHealthSemiGauge({ score, status }) {
           d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
           fill="none"
           stroke="#e2e8f0"
-          strokeWidth="16"
+          strokeWidth="15"
           strokeLinecap="round"
         />
         <path
           d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
           fill="none"
           stroke={color}
-          strokeWidth="16"
+          strokeWidth="15"
           strokeLinecap="round"
           strokeDasharray={`${fillLen} ${halfCirc}`}
         />
         <text x={cx} y={cy - 14} textAnchor="middle" fontSize="26" fontWeight="800" fill="#0f172a">
           {clamped.toFixed(0)}%
         </text>
-        <text x={cx} y={cy + 6} textAnchor="middle" fontSize="13" fontWeight="700" fill={color}>
+        <text x={cx} y={cy + 6} textAnchor="middle" fontSize="12" fontWeight="700" fill={color}>
           {status}
         </text>
       </svg>
@@ -274,24 +256,22 @@ function DataHealthSemiGauge({ score, status }) {
   );
 }
 
+const FEATURE_META = {
+  AGE: { label: 'Patient Age', hint: 'Age in years' },
+  MEDICATION_COUNT: { label: 'Active Medications', hint: 'Number of current prescriptions' },
+  PREVIOUS_INPATIENTS: { label: 'Previous Inpatient Stays', hint: 'Prior hospital admissions' },
+  CONDITION_COUNT: { label: 'Active Conditions', hint: 'Documented chronic or acute diagnoses' },
+  PREVIOUS_VISITS: { label: 'Previous Visits', hint: 'Total prior clinic encounters' },
+  DAYS_SINCE_LAST_VISIT: { label: 'Days Since Last Visit', hint: 'Gap since most recent encounter' },
+  GENDER_F: { label: 'Gender: Female', hint: 'Demographic indicator (no direct weight)' },
+  GENDER_M: { label: 'Gender: Male', hint: 'Demographic indicator (no direct weight)' },
+};
+
 export default function ModelMonitoringDashboard({ onRescored }) {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [rescoring, setRescoring] = useState(false);
-  const [rescoreSummary, setRescoreSummary] = useState(null);
-  const [consInput, setConsInput] = useState({
-    patientName: 'Consistency Probe',
-    age: 54,
-    gender: 'M',
-    previousVisits: 3,
-    previousInpatients: 2,
-    conditionCount: 8,
-    medicationCount: 14,
-    daysSinceLastVisit: 7,
-  });
-  const [consResult, setConsResult] = useState(null);
-  const [consLoading, setConsLoading] = useState(false);
 
   async function loadReport() {
     setLoading(true);
@@ -310,36 +290,13 @@ export default function ModelMonitoringDashboard({ onRescored }) {
     setRescoring(true);
     setErr('');
     try {
-      const res = await rescoreAllAssessments();
-      setRescoreSummary(res);
+      await rescoreAllAssessments();
       await loadReport();
       if (onRescored) await onRescored();
     } catch (e) {
       setErr(e.message || 'Failed to re-score stored assessments.');
     } finally {
       setRescoring(false);
-    }
-  }
-
-  async function handleVerifyConsistency(e) {
-    if (e) e.preventDefault();
-    setConsLoading(true);
-    try {
-      const res = await verifyModelConsistency({
-        patientName: consInput.patientName || 'Consistency Probe',
-        age: Number(consInput.age),
-        gender: consInput.gender,
-        previousVisits: Number(consInput.previousVisits),
-        previousInpatients: Number(consInput.previousInpatients),
-        conditionCount: Number(consInput.conditionCount),
-        medicationCount: Number(consInput.medicationCount),
-        daysSinceLastVisit: Number(consInput.daysSinceLastVisit),
-      });
-      setConsResult(res);
-    } catch (e) {
-      setErr(e.message || 'Consistency check failed.');
-    } finally {
-      setConsLoading(false);
     }
   }
 
@@ -350,7 +307,7 @@ export default function ModelMonitoringDashboard({ onRescored }) {
   if (loading && !report) {
     return (
       <section className="card">
-        <div className="trend-empty-inline">Loading Model Performance & Fairness metrics...</div>
+        <div className="trend-empty-inline">Loading Model Performance &amp; Fairness metrics...</div>
       </section>
     );
   }
@@ -367,218 +324,219 @@ export default function ModelMonitoringDashboard({ onRescored }) {
   const fairness = report?.fairness_summary || {};
   const dq = report?.live_data_quality || {};
   const importances = report?.feature_importances || {};
-  const maxImp = Math.max(1, ...Object.values(importances));
+  const sortedDrivers = Object.entries(importances).sort((a, b) => b[1] - a[1]);
+  const maxImp = Math.max(1, ...sortedDrivers.map(([, v]) => v));
+  const totalImp = Math.max(1, sortedDrivers.reduce((sum, [, v]) => sum + v, 0));
+
+  const rawVersion = report?.active_model?.version || 'v3.0';
+  const shortVersion = rawVersion.split(' ')[0];
+
+  const accuracyPct = (m.accuracy || 0) * 100;
+  const f1Pct = (m.f1_score || 0) * 100;
+  const precisionPct = (m.precision || 0) * 100;
+  const recallPct = (m.recall || 0) * 100;
+  const rocAuc = m.roc_auc || 0;
+  const ecePct = (m.ece || 0) * 100;
+  const genderGapPct = (fairness.gender_tpr_gap || 0) * 100;
+  const ageGapPct = (fairness.age_tpr_gap || 0) * 100;
+  const driftAlerts = (dq.driftChecks || []).filter((d) => d.status === 'DRIFT_DETECTED').length;
 
   return (
     <div className="mon-shell">
-      <div className="mon-header-bar card">
-        <div className="whatif-brand">
-          <div className="whatif-icon">
+      {/* Clean Executive Header */}
+      <div className="mon-clean-header">
+        <div className="mon-clean-title">
+          <div className="mon-clean-icon">
             <ShieldCheck size={22} />
           </div>
           <div>
-            <h2>Clinical AI Model Monitoring &amp; Fairness Dashboard</h2>
-            <p>
-              Evaluating LightGBM Accuracy, Calibration, Demographic Equity, and
-              Live Data Drift ({report?.active_model?.version || 'v2.0'}).
-            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+              <h2>Model Performance &amp; Fairness</h2>
+              <span className="mon-version-pill" title={rawVersion}>
+                {shortVersion}
+              </span>
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="new-assess-btn"
+            className="score-cta-primary"
             onClick={handleRescoreAll}
             disabled={rescoring || loading}
           >
-            <Sparkles size={14} />
-            {rescoring ? 'Syncing Stored Records...' : 'Sync DB Scores to v3.0'}
+            {rescoring ? (
+              <RefreshCw size={14} className="priority-spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            {rescoring ? 'Syncing...' : 'Sync DB Scores'}
           </button>
-          <button type="button" className="preset-btn" onClick={loadReport} disabled={loading}>
-            <RefreshCw size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
-            Refresh Metrics
+          <button
+            type="button"
+            className="score-cta-secondary"
+            onClick={loadReport}
+            disabled={loading}
+          >
+            <RefreshCw size={14} className={loading ? 'priority-spin' : ''} />
+            {loading ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
       </div>
 
-      {rescoreSummary && (
-        <section className="card mon-sync-banner">
-          <div className="mon-sync-head">
-            <CheckCircle2 size={18} color="#0f766e" />
-            <strong>
-              Synchronized {rescoreSummary.rescoredCount} stored MySQL assessments to{' '}
-              {rescoreSummary.activeModel}
-            </strong>
-            <span className="field-tag">
-              {rescoreSummary.changedCount} updated from prior model versions
+      {err && <div className="alert-banner">{err}</div>}
+
+      {/* 4 High-Signal KPI Cards */}
+      <section className="mon-kpi-row-4">
+        <div className="mon-hero-kpi accent-teal">
+          <div className="mon-hero-kpi-top">
+            <span>Accuracy</span>
+            <span className={`mon-status-chip ${accuracyPct >= 90 ? 'good' : 'warn'}`}>
+              {accuracyPct >= 90 ? 'Strong' : 'Monitor'}
             </span>
           </div>
-          {(rescoreSummary.changes || []).length > 0 && (
-            <div className="mon-sync-changes">
-              {rescoreSummary.changes.map((c) => (
-                <span key={c.id} className="mon-sync-pill">
-                  {c.patientName} ({c.patientCode}): {c.previousScore} →{' '}
-                  <strong>{c.updatedScore}</strong> ({c.delta >= 0 ? `+${c.delta}` : c.delta})
-                </span>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+          <strong>{accuracyPct.toFixed(2)}%</strong>
+          <small>Correctly classified patients</small>
+        </div>
 
-      {/* 8 Requested Metrics Strip */}
-      <section className="mon-metrics-grid">
-        <div className="mon-kpi">
-          <span>Accuracy</span>
-          <strong>{((m.accuracy || 0) * 100).toFixed(2)}%</strong>
-          <small>Overall correctness</small>
+        <div className="mon-hero-kpi accent-blue">
+          <div className="mon-hero-kpi-top">
+            <span>ROC-AUC</span>
+            <span className={`mon-status-chip ${rocAuc >= 0.9 ? 'good' : 'warn'}`}>
+              {rocAuc >= 0.9 ? 'Excellent' : 'Fair'}
+            </span>
+          </div>
+          <strong>{rocAuc.toFixed(4)}</strong>
+          <small>PR-AUC {(m.pr_auc || 0).toFixed(4)}</small>
         </div>
-        <div className="mon-kpi">
-          <span>Precision</span>
-          <strong>{((m.precision || 0) * 100).toFixed(2)}%</strong>
-          <small>Positive predictive value</small>
+
+        <div className="mon-hero-kpi accent-indigo">
+          <div className="mon-hero-kpi-top">
+            <span>F1-Score</span>
+            <span className="mon-status-chip good">Balanced</span>
+          </div>
+          <strong>{f1Pct.toFixed(2)}%</strong>
+          <small>Precision {precisionPct.toFixed(1)}% • Recall {recallPct.toFixed(1)}%</small>
         </div>
-        <div className="mon-kpi">
-          <span>Recall</span>
-          <strong>{((m.recall || 0) * 100).toFixed(2)}%</strong>
-          <small>High-risk sensitivity</small>
-        </div>
-        <div className="mon-kpi">
-          <span>F1-Score</span>
-          <strong>{((m.f1_score || 0) * 100).toFixed(2)}%</strong>
-          <small>Precision / Recall balance</small>
-        </div>
-        <div className="mon-kpi">
-          <span>ROC-AUC</span>
-          <strong>{(m.roc_auc || 0).toFixed(4)}</strong>
-          <small>Ranking discrimination</small>
-        </div>
-        <div className="mon-kpi">
-          <span>PR-AUC</span>
-          <strong>{(m.pr_auc || 0).toFixed(4)}</strong>
-          <small>Imbalanced class precision</small>
-        </div>
-        <div className="mon-kpi">
-          <span>Calibration</span>
-          <strong>{(m.brier_score || 0).toFixed(3)} Brier</strong>
-          <small>ECE {((m.ece || 0) * 100).toFixed(2)}%</small>
-        </div>
-        <div className="mon-kpi">
-          <span>Gender TPR Gap</span>
-          <strong>{((fairness.gender_tpr_gap || 0) * 100).toFixed(2)}%</strong>
-          <small>DP diff {((fairness.gender_demographic_parity_diff || 0) * 100).toFixed(2)}%</small>
+
+        <div className="mon-hero-kpi accent-emerald">
+          <div className="mon-hero-kpi-top">
+            <span>Equity &amp; Calibration</span>
+            <span className={`mon-status-chip ${genderGapPct <= 5 && ecePct <= 5 ? 'good' : 'warn'}`}>
+              {genderGapPct <= 5 && ecePct <= 5 ? 'Healthy' : 'Review'}
+            </span>
+          </div>
+          <strong>{genderGapPct.toFixed(2)}%</strong>
+          <small>Gender TPR gap • ECE {ecePct.toFixed(2)}%</small>
         </div>
       </section>
 
-      {/* 2x2 Clinical AI Monitoring Grid */}
+      {/* Clean 2x2 Visual Monitoring Grid */}
       <div className="mon-grid-2x2">
-        {/* Panel 1: Model Accuracy & Version Tracking */}
         <section className="card mon-panel">
-          <div className="mon-panel-pill">
-            <TrendingUp size={14} /> MODEL ACCURACY &amp; VERSION TRACKING
+          <div className="mon-panel-head">
+            <span className="mon-panel-pill">
+              <TrendingUp size={13} /> Cross-Validation
+            </span>
+            <span className="mon-panel-meta">5-Fold Stability</span>
           </div>
-          <h3 className="mon-panel-sub">5-Fold Cross-Validation &amp; Version Progression</h3>
           <CvAccuracyChart folds={report?.cv_folds || []} />
 
-          <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
-            <table className="history-table">
-              <thead>
-                <tr>
-                  <th>Model Version</th>
-                  <th>Dataset</th>
-                  <th>Accuracy</th>
-                  <th>F1</th>
-                  <th>ROC-AUC</th>
-                  <th>PR-AUC</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(report?.version_history || []).map((v) => (
-                  <tr key={v.version}>
-                    <td><strong>{v.version}</strong></td>
-                    <td>{v.dataset_size}</td>
-                    <td><strong>{(v.accuracy * 100).toFixed(2)}%</strong></td>
-                    <td>{(v.f1_score * 100).toFixed(1)}%</td>
-                    <td>{v.roc_auc.toFixed(4)}</td>
-                    <td>{v.pr_auc.toFixed(4)}</td>
+          {(report?.version_history || []).length > 0 && (
+            <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
+              <table className="history-table">
+                <thead>
+                  <tr>
+                    <th>Version</th>
+                    <th>Accuracy</th>
+                    <th>F1</th>
+                    <th>ROC-AUC</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {report.version_history.map((v) => (
+                    <tr key={v.version}>
+                      <td><strong>{v.version}</strong></td>
+                      <td>{(v.accuracy * 100).toFixed(2)}%</td>
+                      <td>{(v.f1_score * 100).toFixed(1)}%</td>
+                      <td>{v.roc_auc.toFixed(4)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
-        {/* Panel 2: Fairness Metrics */}
         <section className="card mon-panel">
-          <div className="mon-panel-pill">
-            <Scale size={14} /> FAIRNESS METRICS
+          <div className="mon-panel-head">
+            <span className="mon-panel-pill">
+              <Scale size={13} /> Demographic Fairness
+            </span>
+            <span className="mon-panel-meta">Gender &amp; Age</span>
           </div>
-          <h3 className="mon-panel-sub">Disparity Analysis Across Demographics</h3>
           <FairnessBarChart subgroups={report?.fairness_subgroups || []} />
 
           <div className="mon-fairness-legend">
             <span><i style={{ background: '#0f2942' }} /> Accuracy</span>
-            <span><i style={{ background: '#0d9488' }} /> True Positive Rate</span>
-            <span><i style={{ background: '#7dd3fc' }} /> False Positive Rate</span>
+            <span><i style={{ background: '#0d9488' }} /> Recall (TPR)</span>
+            <span><i style={{ background: '#7dd3fc' }} /> False Alarm (FPR)</span>
           </div>
 
-          <div className={`trend-alert-strip ${fairness.disparity_alert ? 'warn' : 'info'}`} style={{ marginTop: '0.75rem', marginBottom: 0 }}>
-            {fairness.disparity_alert ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+          <div
+            className={`trend-alert-strip ${fairness.disparity_alert ? 'warn' : 'info'}`}
+            style={{ marginTop: '0.75rem', marginBottom: 0 }}
+          >
+            {fairness.disparity_alert ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
             <span>
-              Gender equity balanced (TPR gap {((fairness.gender_tpr_gap || 0) * 100).toFixed(2)}%).{' '}
-              Age subgroup TPR gap is {((fairness.age_tpr_gap || 0) * 100).toFixed(1)}% (younger 18–34 cohort has fewer high-risk positives — monitor threshold calibration).
+              Gender gap: <strong>{genderGapPct.toFixed(2)}%</strong> • Age gap:{' '}
+              <strong>{ageGapPct.toFixed(1)}%</strong>
             </span>
           </div>
         </section>
 
-        {/* Panel 3: Calibration Plot */}
         <section className="card mon-panel">
-          <div className="mon-panel-pill">
-            <Gauge size={14} /> CALIBRATION PLOT
+          <div className="mon-panel-head">
+            <span className="mon-panel-pill">
+              <Gauge size={13} /> Reliability Curve
+            </span>
+            <span className="mon-panel-meta">Brier {(m.brier_score || 0).toFixed(4)}</span>
           </div>
-          <h3 className="mon-panel-sub">Predicted vs. Actual Probability (10-Bin Reliability)</h3>
           <CalibrationPlot bins={report?.calibration_curve || []} />
-          <p className="whatif-helper" style={{ marginTop: '0.65rem', marginBottom: 0 }}>
-            Expected Calibration Error (ECE): <strong>{((m.ece || 0) * 100).toFixed(2)}%</strong> •{' '}
-            Brier Score: <strong>{(m.brier_score || 0).toFixed(4)}</strong>. Points aligned along
-            the dashed diagonal confirm predicted risk percentages match observed clinical outcomes.
+          <p className="whatif-helper" style={{ margin: '0.6rem 0 0' }}>
+            Predicted risk percentages closely match real outcomes (ECE{' '}
+            <strong>{ecePct.toFixed(2)}%</strong>).
           </p>
         </section>
 
-        {/* Panel 4: Data Quality & Drift */}
         <section className="card mon-panel">
-          <div className="mon-panel-pill">
-            <Database size={14} /> DATA QUALITY &amp; DRIFT MONITORING
+          <div className="mon-panel-head">
+            <span className="mon-panel-pill">
+              <Database size={13} /> Live Data Health
+            </span>
+            <span className="mon-panel-meta">{dq.totalLiveRecords ?? 0} live records</span>
           </div>
-          <h3 className="mon-panel-sub">Overall Live MySQL Data Health Score</h3>
 
           <div className="mon-dq-row">
             <DataHealthSemiGauge score={dq.healthScore} status={dq.healthStatus} />
             <div className="mon-dq-list">
-              <div><CheckCircle2 size={15} color="#16a34a" /> Missing Values: <strong>{dq.missingValuesPct ?? 0}%</strong></div>
-              <div><CheckCircle2 size={15} color="#16a34a" /> Outliers Detected: <strong>{dq.outliersPct ?? 0}%</strong></div>
-              <div><CheckCircle2 size={15} color="#16a34a" /> Schema Consistency: <strong>{dq.schemaConsistencyPct ?? 100}%</strong></div>
-              <div><CheckCircle2 size={15} color="#0f766e" /> Live MySQL Assessments: <strong>{dq.totalLiveRecords ?? 0}</strong></div>
+              <div><CheckCircle2 size={14} color="#059669" /> Missing: <strong>{dq.missingValuesPct ?? 0}%</strong></div>
+              <div><CheckCircle2 size={14} color="#059669" /> Outliers: <strong>{dq.outliersPct ?? 0}%</strong></div>
+              <div><CheckCircle2 size={14} color="#059669" /> Schema valid: <strong>{dq.schemaConsistencyPct ?? 100}%</strong></div>
+              <div><CheckCircle2 size={14} color={driftAlerts === 0 ? '#059669' : '#d97706'} /> Drift alerts: <strong>{driftAlerts}</strong></div>
             </div>
           </div>
 
-          <div className="section-heading" style={{ marginTop: '0.85rem' }}>
-            Feature Drift vs. 20k Training Baseline
-          </div>
-          {(dq.driftChecks || []).length === 0 ? (
-            <div className="trend-empty-inline">
-              No live MySQL assessments recorded yet to compare against training baseline.
-            </div>
-          ) : (
-            <div className="table-wrap">
+          {(dq.driftChecks || []).length > 0 && (
+            <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
               <table className="history-table">
                 <thead>
                   <tr>
                     <th>Feature</th>
-                    <th>Train Mean</th>
-                    <th>Live Mean</th>
-                    <th>Z-Shift</th>
+                    <th>Train</th>
+                    <th>Live</th>
+                    <th>Shift</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -591,7 +549,7 @@ export default function ModelMonitoringDashboard({ onRescored }) {
                       <td>{d.zShift}σ</td>
                       <td>
                         <span className={`risk-badge ${d.status === 'DRIFT_DETECTED' ? 'MODERATE' : 'LOW'}`}>
-                          {d.status}
+                          {d.status === 'DRIFT_DETECTED' ? 'DRIFT' : 'OK'}
                         </span>
                       </td>
                     </tr>
@@ -603,211 +561,49 @@ export default function ModelMonitoringDashboard({ onRescored }) {
         </section>
       </div>
 
-      {/* Global LightGBM Feature Importances */}
+      {/* Top Feature Drivers */}
       <section className="card">
         <div className="card-header">
-          <h3 className="card-title">Global Model Explainability — LightGBM Feature Split Importances</h3>
-          <span className="field-tag">{report?.active_model?.n_estimators || 180} TREES</span>
+          <div>
+            <h3 className="card-title">Top Model Risk Drivers</h3>
+            <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+              Shows which patient factors influence risk scores most overall (higher % = stronger impact).
+            </p>
+          </div>
+          <span className="field-tag">Share of Influence</span>
         </div>
-        <div className="mon-imp-grid">
-          {Object.entries(importances)
-            .sort((a, b) => b[1] - a[1])
-            .map(([feat, imp]) => (
-              <div key={feat} className="driver-row">
-                <span className="driver-name">{feat}</span>
-                <div className="driver-bar-track">
+        <div className="mon-drivers-panel">
+          {sortedDrivers.map(([feat, imp], idx) => {
+            const meta = FEATURE_META[feat] || {
+              label: feat.replace(/_/g, ' '),
+              hint: 'Clinical model input',
+            };
+            const sharePct = (imp / totalImp) * 100;
+            const barWidth = imp === 0 ? 0 : Math.max(4, Math.round((imp / maxImp) * 100));
+            return (
+              <div key={feat} className="mon-driver-row">
+                <span className={`mon-driver-rank ${idx < 3 ? 'top' : ''}`}>
+                  #{idx + 1}
+                </span>
+                <div className="mon-driver-info">
+                  <span className="mon-driver-label">{meta.label}</span>
+                  <span className="mon-driver-hint">{meta.hint}</span>
+                </div>
+                <div className="mon-driver-track">
                   <div
-                    className="driver-bar-fill"
-                    style={{
-                      width: `${Math.max(4, Math.round((imp / maxImp) * 100))}%`,
-                      background: '#0f766e',
-                    }}
+                    className={`mon-driver-fill ${imp === 0 ? 'zero' : idx < 3 ? 'top' : ''}`}
+                    style={{ width: `${barWidth}%` }}
                   />
                 </div>
-                <span className="driver-val">{imp.toLocaleString()}</span>
+                <div className="mon-driver-stat">
+                  <strong>{sharePct.toFixed(1)}%</strong>
+                  <span>{imp.toLocaleString()} splits</span>
+                </div>
               </div>
-            ))}
+            );
+          })}
         </div>
       </section>
-
-      {/* Model Prediction Basis, Required Parameters & Consistency Diagnostics */}
-      {report?.model_blueprint && (
-        <section className="card mon-blueprint-card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">
-                <BrainCircuit size={19} color="#0f766e" />
-                Prediction Basis, Clinical Parameters &amp; Model Consistency
-              </h3>
-              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-                {report.model_blueprint.prediction_basis}
-              </p>
-            </div>
-            <span className="field-tag">
-              {report.model_blueprint.model_version || 'v3.0-monotonic'}
-            </span>
-          </div>
-
-          <div className="mon-causes-grid">
-            {(report.model_blueprint.consistency_root_causes || []).map((rc) => (
-              <div key={rc.title} className="mon-cause-box">
-                <strong>{rc.title}</strong>
-                <p>{rc.detail}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="mon-blueprint-two-col">
-            <div>
-              <div className="section-heading">
-                <Layers size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
-                Active Model Input Parameters (8 Features)
-              </div>
-              <div className="table-wrap">
-                <table className="history-table">
-                  <thead>
-                    <tr>
-                      <th>Parameter</th>
-                      <th>Constraint</th>
-                      <th>Splits</th>
-                      <th>Clinical Basis</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(report.model_blueprint.active_parameters || []).map((p) => (
-                      <tr key={p.feature}>
-                        <td><strong>{p.feature}</strong></td>
-                        <td>
-                          <span className={`risk-badge ${p.monotone_constraint === 1 ? 'LOW' : 'MODERATE'}`}>
-                            {p.monotone_constraint === 1 ? '+1 Monotonic' : 'Unconstrained'}
-                          </span>
-                        </td>
-                        <td>{p.importance}</td>
-                        <td style={{ fontSize: '0.8rem', color: '#334155' }}>{p.role}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div>
-              <div className="section-heading">
-                <Sparkles size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
-                Recommended Clinical Parameters to Train Next (v4.0 Roadmap)
-              </div>
-              <div className="mon-roadmap-list">
-                {(report.model_blueprint.recommended_future_parameters || []).map((grp) => (
-                  <div key={grp.category} className="mon-roadmap-item">
-                    <div className="mon-roadmap-title">{grp.category}</div>
-                    <div className="mon-roadmap-tags">
-                      {grp.parameters.map((param) => (
-                        <span key={param} className="field-tag">{param}</span>
-                      ))}
-                    </div>
-                    <p>{grp.clinical_impact}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Live Consistency & Version Drift Verifier */}
-          <form className="mon-cons-box" onSubmit={handleVerifyConsistency}>
-            <div className="mon-cons-head">
-              <div>
-                <strong>
-                  <GitCompare size={15} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
-                  Live Repeatability &amp; Version Drift Verifier
-                </strong>
-                <p className="whatif-helper" style={{ margin: '0.15rem 0 0' }}>
-                  Tests two back-to-back calls on the active model to verify 0.00 variance and compares historical v1.0 / v2.0 predictions on the same inputs.
-                </p>
-              </div>
-              <button type="submit" className="new-assess-btn" disabled={consLoading}>
-                {consLoading ? 'Verifying...' : 'Run Consistency Test'}
-              </button>
-            </div>
-
-            <div className="mon-cons-inputs">
-              <label>
-                Age
-                <input
-                  type="number"
-                  value={consInput.age}
-                  onChange={(e) => setConsInput((p) => ({ ...p, age: e.target.value }))}
-                />
-              </label>
-              <label>
-                Gender
-                <select
-                  value={consInput.gender}
-                  onChange={(e) => setConsInput((p) => ({ ...p, gender: e.target.value }))}
-                >
-                  <option value="M">M</option>
-                  <option value="F">F</option>
-                </select>
-              </label>
-              <label>
-                Visits
-                <input
-                  type="number"
-                  value={consInput.previousVisits}
-                  onChange={(e) => setConsInput((p) => ({ ...p, previousVisits: e.target.value }))}
-                />
-              </label>
-              <label>
-                Inpatients
-                <input
-                  type="number"
-                  value={consInput.previousInpatients}
-                  onChange={(e) => setConsInput((p) => ({ ...p, previousInpatients: e.target.value }))}
-                />
-              </label>
-              <label>
-                Conditions
-                <input
-                  type="number"
-                  value={consInput.conditionCount}
-                  onChange={(e) => setConsInput((p) => ({ ...p, conditionCount: e.target.value }))}
-                />
-              </label>
-              <label>
-                Medications
-                <input
-                  type="number"
-                  value={consInput.medicationCount}
-                  onChange={(e) => setConsInput((p) => ({ ...p, medicationCount: e.target.value }))}
-                />
-              </label>
-              <label>
-                Days Gap
-                <input
-                  type="number"
-                  value={consInput.daysSinceLastVisit}
-                  onChange={(e) => setConsInput((p) => ({ ...p, daysSinceLastVisit: e.target.value }))}
-                />
-              </label>
-            </div>
-
-            {consResult && (
-              <div className="mon-cons-result">
-                <span>
-                  <CheckCircle2 size={14} color="#16a34a" style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
-                  Active ({consResult.active_version}): Run 1 = <strong>{consResult.active_score_run_1}</strong> • Run 2 ={' '}
-                  <strong>{consResult.active_score_run_2}</strong> • Variance ={' '}
-                  <strong>{consResult.variance}</strong> ({consResult.active_level})
-                </span>
-                <span className="mon-cons-hist">
-                  Historical snapshots on same inputs — v1.0 Colab:{' '}
-                  <strong>{consResult.historical_scores?.v1_colab ?? 'N/A'}</strong> | v2.0 Uniform:{' '}
-                  <strong>{consResult.historical_scores?.v2_uniform ?? 'N/A'}</strong>
-                </span>
-              </div>
-            )}
-          </form>
-        </section>
-      )}
     </div>
   );
 }

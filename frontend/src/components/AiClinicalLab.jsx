@@ -143,9 +143,6 @@ export default function AiClinicalLab({ assessments, selectedAssessment, onSelec
           </div>
           <div>
             <h2>AI Clinical Lab (LightGBM + NVIDIA NIM)</h2>
-            <p>
-              Forward 30/60/90-day risk trajectory forecasting and AI polypharmacy drug-safety auditing.
-            </p>
           </div>
         </div>
 
@@ -180,9 +177,6 @@ export default function AiClinicalLab({ assessments, selectedAssessment, onSelec
                 <CalendarClock size={18} color="#0f766e" />
                 30 / 60 / 90-Day Risk Trajectory Forecaster
               </h3>
-              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-                Compares Status Quo drift vs Active Intervention using LightGBM + NVIDIA NIM.
-              </p>
             </div>
             <button
               type="button"
@@ -252,9 +246,6 @@ export default function AiClinicalLab({ assessments, selectedAssessment, onSelec
                 <Pill size={18} color="#0f766e" />
                 AI Polypharmacy &amp; Drug Safety Auditor
               </h3>
-              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-                Audits {active.medicationCount} active medications across {active.conditionCount} conditions (Age {active.age}).
-              </p>
             </div>
             <div className="preset-row">
               {MED_LIST_SAMPLES.map((s) => (

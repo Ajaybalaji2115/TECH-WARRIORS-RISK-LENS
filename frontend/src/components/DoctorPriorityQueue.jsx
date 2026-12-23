@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowUpRight,
   BrainCircuit,
+  Calculator,
   Clock,
   GitCompare,
   HeartPulse,
@@ -15,60 +15,152 @@ import {
 } from 'lucide-react';
 import { fetchPriorityQueue } from '../api/risklensApi';
 
-function computeLocalAcuity(p) {
-  let acuity = 0;
-  const factors = [];
-  const inp = Number(p.previousInpatients) || 0;
-  const cond = Number(p.conditionCount) || 0;
-  const meds = Number(p.medicationCount) || 0;
-  const days = Number(p.daysSinceLastVisit) || 0;
-  const delta = Number(p.latestDelta) || 0;
-  const age = Number(p.age) || 0;
-  const visits = Number(p.previousVisits) || 0;
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
 
-  if (inp > 0) {
-    const pts = Math.min(30, inp * 10);
-    acuity += pts;
-    factors.push(`${inp} inpatient stay${inp > 1 ? 's' : ''} (+${pts})`);
+function buildPriorityAudit(item) {
+  const score = round2(item.riskScore);
+  const inpatients = Number(item.previousInpatients) || 0;
+  const visits = Number(item.previousVisits) || 0;
+  const conditions = Number(item.conditionCount) || 0;
+  const meds = Number(item.medicationCount) || 0;
+  const days = Number(item.daysSinceLastVisit) || 0;
+  const age = Number(item.age) || 0;
+  const delta = Number(item.latestDelta) || 0;
+  const activeAlerts = Number(item.activeAlertsCount) || 0;
+  const openNotes = Number(item.openCareNotesCount) || 0;
+  const teamAssigned = Boolean(item.careTeamAssigned);
+
+  const steps = [
+    {
+      label: 'Previous Inpatients',
+      input: String(inpatients),
+      rule: 'min(30, inpatients × 10)',
+      pts: inpatients > 0 ? Math.min(30, inpatients * 10) : 0,
+    },
+    {
+      label: 'Post-Discharge / Gap',
+      input: `${days}d, ${inpatients} inp, ${conditions} cond`,
+      rule:
+        inpatients >= 1 && days <= 14
+          ? 'inpatients ≥ 1 && days ≤ 14 → +12'
+          : days >= 90 && conditions >= 3
+          ? 'days ≥ 90 && conditions ≥ 3 → +8'
+          : 'No gap trigger → 0',
+      pts:
+        inpatients >= 1 && days <= 14
+          ? 12
+          : days >= 90 && conditions >= 3
+          ? 8
+          : 0,
+    },
+    {
+      label: 'Active Conditions',
+      input: String(conditions),
+      rule: 'min(18, conditions × 2)',
+      pts: conditions > 0 ? Math.min(18, conditions * 2) : 0,
+    },
+    {
+      label: 'Active Medications',
+      input: String(meds),
+      rule:
+        meds >= 10
+          ? 'min(16, 10 + (meds − 10) × 0.8)'
+          : 'min(16, meds × 1.0)',
+      pts:
+        meds > 0
+          ? Math.min(16, meds >= 10 ? 10 + (meds - 10) * 0.8 : meds * 1.0)
+          : 0,
+    },
+    {
+      label: 'Risk Score Delta',
+      input: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} pts`,
+      rule:
+        delta > 0
+          ? 'min(14, delta × 0.65)'
+          : delta <= -5
+          ? 'delta ≤ −5 → −4'
+          : 'No delta trigger → 0',
+      pts:
+        delta > 0 ? Math.min(14, delta * 0.65) : delta <= -5 ? -4 : 0,
+    },
+    {
+      label: 'Senior Age',
+      input: `${Math.round(age)}y`,
+      rule: 'age ≥ 65 → min(8, (age − 60) × 0.35)',
+      pts: age >= 65 ? Math.min(8, (age - 60) * 0.35) : 0,
+    },
+    {
+      label: 'Visit Utilization',
+      input: `${visits} visits`,
+      rule: 'visits ≥ 8 → min(6, (visits − 6) × 0.6)',
+      pts: visits >= 8 ? Math.min(6, (visits - 6) * 0.6) : 0,
+    },
+    {
+      label: 'Unresolved Alerts',
+      input: String(activeAlerts),
+      rule: 'min(6, activeAlerts × 3)',
+      pts: activeAlerts > 0 ? Math.min(6, activeAlerts * 3) : 0,
+    },
+    {
+      label: 'Open Care Notes',
+      input: String(openNotes),
+      rule: 'min(6, openNotes × 2)',
+      pts: openNotes > 0 ? Math.min(6, openNotes * 2) : 0,
+    },
+    {
+      label: 'Unassigned High-Risk',
+      input: `${teamAssigned ? 'Assigned' : 'Unassigned'}, score ${score.toFixed(1)}`,
+      rule: '!teamAssigned && score ≥ 65 → +4',
+      pts: !teamAssigned && score >= 65 ? 4 : 0,
+    },
+  ];
+
+  const rawSum = steps.reduce((acc, s) => acc + s.pts, 0);
+  const acuity = Math.max(0, Math.min(100, round2(rawSum)));
+  const composite = round2(score * 0.65 + acuity * 0.35);
+
+  let tier = 'ROUTINE';
+  let tierRule = 'Default (score < 35)';
+  if (score >= 65 && acuity >= 45) {
+    tier = 'IMMEDIATE';
+    tierRule = 'score ≥ 65 && acuity ≥ 45';
+  } else if (inpatients >= 2 && days <= 14) {
+    tier = 'IMMEDIATE';
+    tierRule = 'inpatients ≥ 2 && days ≤ 14';
+  } else if (delta >= 15) {
+    tier = 'IMMEDIATE';
+    tierRule = 'delta ≥ 15';
+  } else if (score >= 65) {
+    tier = 'URGENT';
+    tierRule = 'score ≥ 65';
+  } else if (score >= 35 && acuity >= 45) {
+    tier = 'URGENT';
+    tierRule = 'score ≥ 35 && acuity ≥ 45';
+  } else if (score >= 35) {
+    tier = 'ELEVATED';
+    tierRule = 'score ≥ 35';
   }
-  if (inp >= 1 && days <= 14) {
-    acuity += 12;
-    factors.push(`Post-discharge window ${days}d (+12)`);
-  } else if (days >= 90 && cond >= 3) {
-    acuity += 8;
-    factors.push(`Overdue follow-up ${days}d (+8)`);
-  }
-  if (cond > 0) {
-    const pts = Math.min(18, cond * 2);
-    acuity += pts;
-    factors.push(`${cond} active conditions (+${pts})`);
-  }
-  if (meds > 0) {
-    const pts = Math.min(16, meds >= 10 ? 10 + (meds - 10) * 0.8 : meds);
-    acuity += pts;
-    factors.push(`${meds} active meds (+${Math.round(pts)})`);
-  }
-  if (delta > 0) {
-    const pts = Math.min(14, delta * 0.65);
-    acuity += pts;
-    factors.push(`+${delta.toFixed(1)} pt surge (+${Math.round(pts)})`);
-  }
-  if (age >= 65) {
-    const pts = Math.min(8, (age - 60) * 0.35);
-    acuity += pts;
-    factors.push(`Age ${age}y (+${Math.round(pts)})`);
-  }
-  if (visits >= 8) {
-    const pts = Math.min(6, (visits - 6) * 0.6);
-    acuity += pts;
-  }
+
+  const backendAcuity = round2(item.clinicalAcuityScore);
+  const matched = Math.abs(acuity - backendAcuity) <= 0.05;
+
   return {
-    acuity: Math.max(0, Math.min(100, Math.round(acuity * 10) / 10)),
-    factors,
+    steps,
+    rawSum: round2(rawSum),
+    acuity,
+    backendAcuity,
+    composite,
+    score,
+    tier,
+    tierRule,
+    matched,
   };
 }
 
 export default function DoctorPriorityQueue({
+  activeActor,
   refreshTrigger,
   onOpenProfile,
   onOpenRecommendations,
@@ -78,40 +170,26 @@ export default function DoctorPriorityQueue({
   const [queue, setQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
-  const [showCompareSim, setShowCompareSim] = useState(false);
+  const [expandedCode, setExpandedCode] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
 
-  const [simA, setSimA] = useState({
-    name: 'Patient A (Post-Discharge Surge)',
-    riskScore: 74.0,
-    previousInpatients: 3,
-    conditionCount: 8,
-    medicationCount: 14,
-    daysSinceLastVisit: 5,
-    latestDelta: 22.0,
-    age: 72,
-    previousVisits: 12,
-  });
-  const [simB, setSimB] = useState({
-    name: 'Patient B (Stable Chronic)',
-    riskScore: 74.0,
-    previousInpatients: 0,
-    conditionCount: 2,
-    medicationCount: 3,
-    daysSinceLastVisit: 110,
-    latestDelta: 0.0,
-    age: 56,
-    previousVisits: 4,
-  });
-
-  async function loadQueue(activeMode = mode) {
+  async function loadQueue(activeMode = mode, isManual = false) {
     setLoading(true);
     setErr('');
+    const startedAt = Date.now();
     try {
       const rows = await fetchPriorityQueue(activeMode);
       setQueue(Array.isArray(rows) ? rows : []);
+      setLastUpdated(new Date());
     } catch (e) {
       setErr(e.message || 'Unable to load prioritized triage queue.');
     } finally {
+      if (isManual) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 300) {
+          await new Promise((r) => setTimeout(r, 300 - elapsed));
+        }
+      }
       setLoading(false);
     }
   }
@@ -120,27 +198,28 @@ export default function DoctorPriorityQueue({
     loadQueue(mode);
   }, [mode, refreshTrigger]);
 
-  const tieCount = queue.filter((q) => q.hasSameScoreTie).length;
   const immediateCount = queue.filter((q) => q.urgencyTier === 'IMMEDIATE').length;
-
-  const evalA = computeLocalAcuity(simA);
-  const evalB = computeLocalAcuity(simB);
-  const simWinner = evalA.acuity >= evalB.acuity ? simA : simB;
-  const simRunner = evalA.acuity >= evalB.acuity ? simB : simA;
-  const winAcuity = Math.max(evalA.acuity, evalB.acuity);
-  const loseAcuity = Math.min(evalA.acuity, evalB.acuity);
 
   return (
     <section className="card priority-board-card">
       <div className="card-header">
-        <div>
-          <h3 className="card-title">
-            <ShieldAlert size={19} color="#dc2626" />
-            Intelligent Physician Prioritization Queue (Tie-Breaker Triage)
-          </h3>
-          <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-            Breaks equal LightGBM risk score ties using inpatient admissions, post-discharge window, multi-morbidity, polypharmacy, velocity &amp; active alerts.
-          </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div>
+            <h3 className="card-title">
+              <ShieldAlert size={19} color="#dc2626" />
+              Patient Priority Queue
+            </h3>
+            {activeActor?.role !== 'DOCTOR' && (
+              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+                Breaks equal LightGBM risk score ties using inpatient admissions, post-discharge window, multi-morbidity, polypharmacy, velocity &amp; active alerts.
+              </p>
+            )}
+          </div>
+          {immediateCount > 0 && (
+            <span className="priority-stat-chip urgent">
+              <AlertTriangle size={13} /> {immediateCount} Immediate Attention
+            </span>
+          )}
         </div>
 
         <div className="priority-controls">
@@ -150,155 +229,49 @@ export default function DoctorPriorityQueue({
               className={`preset-btn ${mode === 'tie_break' ? 'act-tab-on' : ''}`}
               onClick={() => setMode('tie_break')}
             >
-              Score + Clinical Tie-Breaker
+              Risk Score
             </button>
             <button
               type="button"
               className={`preset-btn ${mode === 'acuity_weighted' ? 'act-tab-on' : ''}`}
               onClick={() => setMode('acuity_weighted')}
             >
-              Acuity-Weighted (65/35)
+              Acuity-Weighted
             </button>
           </div>
+          {lastUpdated && (
+            <span className="priority-updated-text">
+              Updated {lastUpdated.toLocaleTimeString()}
+            </span>
+          )}
           <button
             type="button"
             className="preset-btn"
-            onClick={() => setShowCompareSim((v) => !v)}
-          >
-            <GitCompare size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
-            {showCompareSim ? 'Hide Tie Demo' : 'Simulate Score Tie'}
-          </button>
-          <button
-            type="button"
-            className="preset-btn"
-            onClick={() => loadQueue(mode)}
+            onClick={() => loadQueue(mode, true)}
             disabled={loading}
           >
-            <RefreshCw size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
-            Refresh
+            <RefreshCw
+              size={14}
+              className={loading ? 'priority-spin' : ''}
+              style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }}
+            />
+            {loading ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
       </div>
-
-      {/* Summary Badges */}
-      <div className="priority-summary-strip">
-        <span className="priority-stat-chip urgent">
-          <AlertTriangle size={13} /> {immediateCount} Immediate Attention
-        </span>
-        <span className="priority-stat-chip tie">
-          <GitCompare size={13} /> {tieCount > 0 ? `${tieCount} Equal-Score Tie(s) Resolved` : 'No Current Score Ties in Queue'}
-        </span>
-        <span className="priority-stat-chip info">
-          <Activity size={13} /> Tie-Breaker Features: Inpatient Stays • Post-Discharge Gap • Conditions • Meds • Risk Velocity • Age • Open Alerts
-        </span>
-      </div>
-
-      {/* Interactive Same-Score Tie-Break Tester */}
-      {showCompareSim && (
-        <div className="priority-sim-box">
-          <div className="priority-sim-head">
-            <strong>Equal-Score Tie-Breaker Verification (Both Predicted Score = {simA.riskScore.toFixed(1)})</strong>
-            <span className="risk-badge HIGH">
-              See FIRST: {simWinner.name} (Acuity {winAcuity.toFixed(1)} vs {loseAcuity.toFixed(1)})
-            </span>
-          </div>
-          <div className="priority-sim-grid">
-            {[
-              { state: simA, setter: setSimA, evalRes: evalA, tag: simWinner === simA ? 'RANK #1 (SEE FIRST)' : 'RANK #2' },
-              { state: simB, setter: setSimB, evalRes: evalB, tag: simWinner === simB ? 'RANK #1 (SEE FIRST)' : 'RANK #2' },
-            ].map((pane, idx) => (
-              <div key={idx} className={`priority-sim-col ${simWinner === pane.state ? 'winner' : ''}`}>
-                <div className="priority-sim-col-top">
-                  <strong>{pane.state.name}</strong>
-                  <span className={`risk-badge ${simWinner === pane.state ? 'HIGH' : 'MODERATE'}`}>
-                    {pane.tag}
-                  </span>
-                </div>
-                <div className="priority-sim-inputs">
-                  <label>
-                    Inpatients
-                    <input
-                      type="number"
-                      min="0"
-                      max="10"
-                      value={pane.state.previousInpatients}
-                      onChange={(e) => pane.setter((s) => ({ ...s, previousInpatients: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Conditions
-                    <input
-                      type="number"
-                      min="0"
-                      max="25"
-                      value={pane.state.conditionCount}
-                      onChange={(e) => pane.setter((s) => ({ ...s, conditionCount: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Medications
-                    <input
-                      type="number"
-                      min="0"
-                      max="40"
-                      value={pane.state.medicationCount}
-                      onChange={(e) => pane.setter((s) => ({ ...s, medicationCount: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Days Gap
-                    <input
-                      type="number"
-                      min="0"
-                      max="365"
-                      value={pane.state.daysSinceLastVisit}
-                      onChange={(e) => pane.setter((s) => ({ ...s, daysSinceLastVisit: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Delta (pts)
-                    <input
-                      type="number"
-                      min="-50"
-                      max="80"
-                      step="1"
-                      value={pane.state.latestDelta}
-                      onChange={(e) => pane.setter((s) => ({ ...s, latestDelta: Number(e.target.value) }))}
-                    />
-                  </label>
-                  <label>
-                    Age
-                    <input
-                      type="number"
-                      min="18"
-                      max="100"
-                      value={pane.state.age}
-                      onChange={(e) => pane.setter((s) => ({ ...s, age: Number(e.target.value) }))}
-                    />
-                  </label>
-                </div>
-                <div className="priority-sim-result">
-                  <span>Clinical Acuity Score: <strong>{pane.evalRes.acuity.toFixed(1)} / 100</strong></span>
-                  <small>{pane.evalRes.factors.join(' • ')}</small>
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="whatif-helper" style={{ margin: '0.5rem 0 0' }}>
-            Result: Even though both patients have identical predicted score <strong>{simA.riskScore.toFixed(1)}</strong>, <strong>{simWinner.name}</strong> is prioritized ahead of <strong>{simRunner.name}</strong> because current clinical acuity is <strong>{winAcuity.toFixed(1)}</strong> vs <strong>{loseAcuity.toFixed(1)}</strong>.
-          </p>
-        </div>
-      )}
 
       {err && <div className="alert-banner">{err}</div>}
 
       {loading && queue.length === 0 ? (
-        <div className="trend-empty-inline">Computing clinical acuity tie-breakers across MySQL patient records...</div>
+        <div className="trend-empty-inline">Loading patient priority queue...</div>
       ) : queue.length === 0 ? (
         <div className="trend-empty-inline">No patients recorded yet. Score a patient assessment to populate the Physician Priority Queue.</div>
       ) : (
         <div className="priority-list">
-          {queue.map((item) => (
+          {queue.map((item) => {
+            const isOpen = expandedCode === item.patientCode;
+            const audit = isOpen ? buildPriorityAudit(item) : null;
+            return (
             <div
               key={item.patientCode}
               className={`priority-row-card tier-${item.urgencyTier} ${item.hasSameScoreTie ? 'has-tie' : ''}`}
@@ -376,6 +349,82 @@ export default function DoctorPriorityQueue({
                 <div className="priority-rationale-line">
                   <strong>Clinical Tie-Break Rationale:</strong> {item.tieBreakerReason}
                 </div>
+
+                {isOpen && audit && (
+                  <div className="priority-audit-box">
+                    <div className="priority-audit-head">
+                      <span>
+                        {activeActor?.role === 'DOCTOR' ? (
+                          <strong>Calculation Breakdown</strong>
+                        ) : (
+                          <>
+                            <strong>Calculation Source:</strong>{' '}
+                            <code>GET /api/assessments/priority-queue</code> →{' '}
+                            <code>RiskAssessmentService.buildPriorityItem()</code>
+                          </>
+                        )}
+                      </span>
+                      <span
+                        className={`priority-audit-badge ${
+                          audit.matched ? 'ok' : 'diff'
+                        }`}
+                      >
+                        {audit.matched
+                          ? `Verified: ${audit.backendAcuity.toFixed(2)}`
+                          : `Backend: ${audit.backendAcuity.toFixed(2)}`}
+                      </span>
+                    </div>
+
+                    <div className="priority-audit-table-wrap">
+                      <table className="priority-audit-table">
+                        <thead>
+                          <tr>
+                            <th>Factor</th>
+                            <th>Patient Input</th>
+                            <th>Formula</th>
+                            <th style={{ textAlign: 'right' }}>Points</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {audit.steps.map((step) => (
+                            <tr
+                              key={step.label}
+                              className={step.pts !== 0 ? 'active-row' : 'zero-row'}
+                            >
+                              <td>{step.label}</td>
+                              <td>{step.input}</td>
+                              <td>
+                                <code>{step.rule}</code>
+                              </td>
+                              <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                                {step.pts > 0 ? `+${step.pts.toFixed(2)}` : step.pts.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="priority-audit-summary">
+                      <div>
+                        <strong>Acuity:</strong> clamp(0, 100, {audit.rawSum.toFixed(2)}) ={' '}
+                        <strong>{audit.acuity.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <strong>Composite:</strong> (0.65 × {audit.score.toFixed(2)}) + (0.35 ×{' '}
+                        {audit.acuity.toFixed(2)}) ={' '}
+                        <strong>{audit.composite.toFixed(2)}</strong>
+                      </div>
+                      <div>
+                        <strong>Urgency Tier:</strong>{' '}
+                        <span className={`priority-tier-pill tier-${audit.tier}`}>
+                          {audit.tier}
+                        </span>{' '}
+                        <code>({audit.tierRule})</code>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="priority-actions-col">
@@ -402,9 +451,22 @@ export default function DoctorPriorityQueue({
                   <BrainCircuit size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.2rem' }} />
                   AI Lab
                 </button>
+                <button
+                  type="button"
+                  className={`preset-btn ${isOpen ? 'act-tab-on' : ''}`}
+                  onClick={() =>
+                    setExpandedCode((cur) =>
+                      cur === item.patientCode ? '' : item.patientCode
+                    )
+                  }
+                >
+                  <Calculator size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.2rem' }} />
+                  {isOpen ? 'Hide Calc' : 'Calc'}
+                </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

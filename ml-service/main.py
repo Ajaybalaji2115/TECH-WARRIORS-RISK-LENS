@@ -197,7 +197,7 @@ def model_monitoring() -> dict:
 
 
 @app.post("/predict", response_model=PredictionOutput)
-def predict(payload: PredictionInput) -> PredictionOutput:
+def predict(payload: PredictionInput, use_llm: bool = True) -> PredictionOutput:
     if "model" not in model_bundle:
         raise HTTPException(status_code=503, detail="Model not loaded")
 
@@ -261,7 +261,7 @@ def predict(payload: PredictionInput) -> PredictionOutput:
         shap_map=shap_map,
         risk_score=risk_score,
         gender="Female" if is_female else "Male",
-        use_llm=True,
+        use_llm=use_llm,
     )
 
     version_tag = model_bundle.get("model_version", "v3.0-monotonic")

@@ -156,9 +156,6 @@ export default function MedicalRecordGovernance({ activeActor }) {
           </div>
           <div>
             <h2>Patient Management → Medical Record Governance</h2>
-            <p>
-              Manage record access grants, clinician-patient associations, and immutable medical audit trails. Admin does <strong>not</strong> receive automatic clinical record access without an explicit authorized grant.
-            </p>
           </div>
         </div>
         <button type="button" className="preset-btn" onClick={loadGovernance} disabled={loading}>

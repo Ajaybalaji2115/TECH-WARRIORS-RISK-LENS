@@ -62,6 +62,7 @@ import LongitudinalMedicalHistory from './components/LongitudinalMedicalHistory'
 import MedicalRecordGovernance from './components/MedicalRecordGovernance';
 import AdminUserManagement from './components/AdminUserManagement';
 import SendNotificationPage from './components/SendNotificationPage';
+import PatientDoctorMappingView from './components/PatientDoctorMappingView';
 import PatientProfile360 from './components/PatientProfile360';
 import PatientSelectionPortal from './components/PatientSelectionPortal';
 import PlatformHelpChatbot from './components/PlatformHelpChatbot';
@@ -149,40 +150,63 @@ function RiskGauge({ score, riskLevel }) {
   const clamped = Math.max(0, Math.min(100, Number(score) || 0));
   const offset = circumference - (clamped / 100) * circumference;
 
-  const strokeColor =
+  const palette =
     riskLevel === 'HIGH'
-      ? '#dc2626'
+      ? { start: '#fb7185', end: '#dc2626', text: '#b91c1c', track: '#fee2e2', glow: 'rgba(220,38,38,0.18)' }
       : riskLevel === 'MODERATE'
-      ? '#d97706'
-      : '#059669';
+      ? { start: '#fbbf24', end: '#d97706', text: '#b45309', track: '#fef3c7', glow: 'rgba(217,119,6,0.18)' }
+      : { start: '#34d399', end: '#059669', text: '#047857', track: '#d1fae5', glow: 'rgba(5,150,105,0.18)' };
+
+  const gradId = `riskGaugeGrad-${riskLevel || 'LOW'}`;
 
   return (
-    <div className="gauge-wrap">
-      <svg width="144" height="144" viewBox="0 0 144 144">
+    <div className="gauge-wrap" style={{ filter: `drop-shadow(0 6px 14px ${palette.glow})` }}>
+      <svg width="148" height="148" viewBox="0 0 148 148">
+        <defs>
+          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor={palette.start} />
+            <stop offset="100%" stopColor={palette.end} />
+          </linearGradient>
+        </defs>
         <circle
-          cx="72"
-          cy="72"
-          r={radius}
+          cx="74"
+          cy="74"
+          r="67"
           fill="none"
-          stroke="#e2e8f0"
-          strokeWidth="12"
+          stroke="rgba(15,23,42,0.08)"
+          strokeWidth="1"
+          strokeDasharray="3 5"
         />
         <circle
-          cx="72"
-          cy="72"
+          cx="74"
+          cy="74"
+          r={radius - 9}
+          fill="#ffffff"
+        />
+        <circle
+          cx="74"
+          cy="74"
           r={radius}
           fill="none"
-          stroke={strokeColor}
-          strokeWidth="12"
+          stroke={palette.track}
+          strokeWidth="11"
+        />
+        <circle
+          cx="74"
+          cy="74"
+          r={radius}
+          fill="none"
+          stroke={`url(#${gradId})`}
+          strokeWidth="11"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
-          transform="rotate(-90 72 72)"
-          style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+          transform="rotate(-90 74 74)"
+          style={{ transition: 'stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1)' }}
         />
       </svg>
       <div className="gauge-center">
-        <span className="gauge-number" style={{ color: strokeColor }}>
+        <span className="gauge-number" style={{ color: palette.text }}>
           {clamped.toFixed(1)}
         </span>
         <span className="gauge-caption">RISK / 100</span>
@@ -216,6 +240,7 @@ export default function App() {
   const [risingAlerts, setRisingAlerts] = useState([]);
   const [trendLoading, setTrendLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [profileMode, setProfileMode] = useState('mapping'); // 'mapping' | 'full'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [alertCounts, setAlertCounts] = useState({ activeAlertsCount: 0, unreadNotificationsCount: 0 });
   const [notifOpen, setNotifOpen] = useState(false);
@@ -679,7 +704,7 @@ export default function App() {
     },
     users: {
       title: 'Admin → User & Role Management',
-      sub: 'Create Admin and Doctor accounts, reset passwords, and manage active status. Patients self-register.',
+      sub: '',
     },
     messages: {
       title: 'Send Notification',
@@ -687,7 +712,7 @@ export default function App() {
     },
     governance: {
       title: 'Patient Management → Medical Record Governance',
-      sub: 'Manage explicit clinical access grants, clinician-patient associations, and immutable audit logs.',
+      sub: '',
     },
     teamselect: {
       title: 'Select Doctor',
@@ -711,7 +736,10 @@ export default function App() {
     },
     recommendations: {
       title: 'Intelligent Recommendation Engine',
-      sub: 'SHAP-driven clinical follow-up actions with clinician review & approval.',
+      sub:
+        activeActor?.role === 'DOCTOR'
+          ? ''
+          : 'SHAP-driven clinical follow-up actions with clinician review & approval.',
     },
     alerts: {
       title: 'Alerts & Care Team Assignment',
@@ -723,7 +751,7 @@ export default function App() {
     },
     ailab: {
       title: 'AI Clinical Lab',
-      sub: 'LightGBM 30/60/90-day dual-trajectory forecaster and NVIDIA NIM polypharmacy drug-safety auditor.',
+      sub: '',
       beta: true,
     },
     conversation: {
@@ -754,11 +782,11 @@ export default function App() {
   const ROLE_DASHBOARD_META = {
     ADMIN: {
       title: 'Admin Governance Command Center',
-      sub: 'Platform-wide oversight: RBAC staff roles, alert thresholds, model monitoring & MySQL audit.',
+      sub: '',
     },
     DOCTOR: {
       title: 'Physician Clinical Rounds',
-      sub: 'Clinical decision-making: LightGBM diagnostics, recommendation approvals, drug safety & 90-day forecasts.',
+      sub: '',
     },
     PATIENT: {
       title: 'Patient Care Portal',
@@ -819,6 +847,7 @@ export default function App() {
                 className={`sidebar-link ${isActive ? 'active' : ''}`}
                 onClick={() => {
                   setActiveTab(item.id);
+                  if (item.id === 'profile') setProfileMode('mapping');
                   setMobileMenuOpen(false);
                 }}
               >
@@ -871,7 +900,9 @@ export default function App() {
                 <h2 className="dash-page-title">{currentMeta.title}</h2>
                 {currentMeta.beta && <span className="beta-pill">Beta</span>}
               </div>
-              <p className="dash-page-sub">{currentMeta.sub}</p>
+              {currentMeta.sub && (
+                <p className="dash-page-sub">{currentMeta.sub}</p>
+              )}
             </div>
           </div>
 
@@ -1095,29 +1126,42 @@ export default function App() {
             <>
               {/* Role-Specific Workspace Banner */}
               <section className={`role-hero-strip role-${activeActor.role}`}>
-                <div>
-                  <div className="role-hero-top">
-                    <span className={`rbac-role-badge role-${activeActor.role}`}>
-                      {activeActor.role} WORKSPACE
-                    </span>
+                <div className={activeActor.role === 'ADMIN' ? 'admin-hero-left' : ''}>
+                  {activeActor.role === 'ADMIN' && (
+                    <div className="admin-hero-icon">
+                      <Shield size={24} />
+                    </div>
+                  )}
+                  <div>
+                    <div className="role-hero-top">
+                      <span className={`rbac-role-badge role-${activeActor.role}`}>
+                        {activeActor.role === 'ADMIN' && <span className="admin-live-dot" />}
+                        {activeActor.role} WORKSPACE
+                      </span>
+                    </div>
+                    <h3>
+                      Welcome, {activeActor.fullName}
+                    </h3>
+                    {ROLE_DASHBOARD_META[activeActor.role]?.sub && (
+                      <p>{ROLE_DASHBOARD_META[activeActor.role].sub}</p>
+                    )}
                   </div>
-                  <h3>
-                    Welcome, {activeActor.fullName}
-                  </h3>
-                  <p>{ROLE_DASHBOARD_META[activeActor.role]?.sub}</p>
                 </div>
 
                 <div className="role-hero-actions">
                   {activeActor.role === 'ADMIN' && (
                     <>
-                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('users')}>
-                        Create Admin / Doctor →
+                      <button type="button" className="admin-hero-btn primary" onClick={() => setActiveTab('users')}>
+                        <Users size={15} />
+                        Create Admin / Doctor
                       </button>
-                      <button type="button" className="preset-btn" onClick={() => setActiveTab('governance')}>
-                        Medical Record Governance →
+                      <button type="button" className="admin-hero-btn ghost" onClick={() => setActiveTab('governance')}>
+                        <Shield size={15} />
+                        Record Governance
                       </button>
-                      <button type="button" className="preset-btn" onClick={() => setActiveTab('messages')}>
-                        Send Notification →
+                      <button type="button" className="admin-hero-btn ghost" onClick={() => setActiveTab('messages')}>
+                        <Bell size={15} />
+                        Send Notification
                       </button>
                     </>
                   )}
@@ -1512,6 +1556,7 @@ export default function App() {
                       />
 
                       <DoctorPriorityQueue
+                        activeActor={activeActor}
                         refreshTrigger={stats.totalAssessments + alertCounts.activeAlertsCount}
                         onOpenProfile={(code) => {
                           handleSelectPatientCode(code);
@@ -1535,9 +1580,6 @@ export default function App() {
                           <Sparkles size={18} color="#0f766e" />
                           AI Clinical Shift Briefing (Cohort Radar)
                         </h3>
-                        <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-                          Real-time NVIDIA NIM triage across all MySQL patients, rising trends &amp; active alerts.
-                        </p>
                       </div>
                       <button
                         type="button"
@@ -1657,19 +1699,20 @@ export default function App() {
                   <strong>AI Clinical Note &amp; Discharge Extractor (NVIDIA NIM)</strong>
                 </div>
                 <div className="preset-row">
-                  {NOTE_SAMPLES.map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      className="preset-btn"
-                      onClick={() => {
-                        setNoteText(s.text);
-                        setExtractError('');
-                      }}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
+                  {activeActor.role !== 'DOCTOR' &&
+                    NOTE_SAMPLES.map((s) => (
+                      <button
+                        key={s.label}
+                        type="button"
+                        className="preset-btn"
+                        onClick={() => {
+                          setNoteText(s.text);
+                          setExtractError('');
+                        }}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
                   <label className="preset-btn" style={{ cursor: 'pointer' }}>
                     <Upload size={12} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
                     Upload .txt
@@ -1965,103 +2008,144 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="score-hero">
+                <div className={`score-hero level-${(activeResult.riskLevel || 'LOW').toLowerCase()}`}>
                   <RiskGauge
                     score={activeResult.riskScore}
                     riskLevel={activeResult.riskLevel}
                   />
                   <div className="score-meta">
-                    <span className={`risk-badge ${activeResult.riskLevel}`}>
-                      {activeResult.riskLevel} RISK
-                    </span>
+                    <div className="score-meta-top">
+                      <span className={`risk-badge ${activeResult.riskLevel}`}>
+                        <span className="risk-badge-dot" />
+                        {activeResult.riskLevel} RISK
+                      </span>
+                      <span className="score-code-chip">{activeResult.patientCode}</span>
+                    </div>
                     <h3 className="meta-patient">{activeResult.patientName}</h3>
-                    <div className="meta-sub">
-                      Model Probability:{' '}
-                      <strong>
-                        {(activeResult.riskProbability * 100).toFixed(2)}%
-                      </strong>{' '}
-                      • Predicted Class:{' '}
-                      <strong>
-                        {activeResult.predictedClass === 1
-                          ? 'Elevated (1)'
-                          : 'Baseline (0)'}
-                      </strong>
+
+                    <div className="score-stat-pills">
+                      <div className="score-stat-pill">
+                        <span className="score-stat-label">Model Probability</span>
+                        <strong className="score-stat-val">
+                          {(activeResult.riskProbability * 100).toFixed(2)}%
+                        </strong>
+                      </div>
+                      <div className="score-stat-pill">
+                        <span className="score-stat-label">Predicted Class</span>
+                        <strong className="score-stat-val">
+                          {activeResult.predictedClass === 1
+                            ? 'Elevated (1)'
+                            : 'Baseline (0)'}
+                        </strong>
+                      </div>
                     </div>
-                    <div className="meta-sub" style={{ marginTop: '0.2rem' }}>
-                      Age {activeResult.age} • Gender {activeResult.gender} •{' '}
-                      {activeResult.conditionCount} conditions •{' '}
-                      {activeResult.medicationCount} meds
+
+                    <div className="score-profile-chips">
+                      <span>Age {activeResult.age}</span>
+                      <span>Gender {activeResult.gender}</span>
+                      <span>{activeResult.conditionCount} conditions</span>
+                      <span>{activeResult.medicationCount} meds</span>
                     </div>
-                    <div className="meta-sub" style={{ marginTop: '0.25rem', fontSize: '0.76rem' }}>
-                      Model: <strong>{activeResult.modelName || 'LightGBM v3.0-monotonic'}</strong> •{' '}
-                      Basis: LACE Utilization &amp; Polypharmacy Counts
-                    </div>
+
+                    {activeActor.role !== 'DOCTOR' && (
+                      <div className="meta-sub" style={{ marginTop: '0.45rem', fontSize: '0.74rem' }}>
+                        Model: <strong>{activeResult.modelName || 'LightGBM v3.0-monotonic'}</strong> •{' '}
+                        Basis: LACE Utilization &amp; Polypharmacy Counts
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="section-heading">
-                  Per-Patient Feature Contributions (LightGBM TreeSHAP)
+                <div className="section-heading-row">
+                  <div className="section-heading" style={{ margin: 0 }}>
+                    Per-Patient Feature Contributions (LightGBM TreeSHAP)
+                  </div>
+                  <div className="shap-legend">
+                    <span><i className="shap-dot up" /> Raises risk</span>
+                    <span><i className="shap-dot down" /> Lowers risk</span>
+                    <span><i className="shap-dot neutral" /> Neutral</span>
+                  </div>
                 </div>
-                <div className="drivers-list">
-                  {(activeResult.riskDrivers || []).map((driver) => {
-                    const widthPct = Math.min(
-                      100,
-                      Math.round(
-                        (Math.abs(driver.contribution) / maxDriverAbs) * 100
-                      )
-                    );
-                    const barClass =
-                      driver.direction === 'INCREASES_RISK'
-                        ? 'up'
-                        : driver.direction === 'DECREASES_RISK'
-                        ? 'down'
-                        : 'neutral';
-                    const sign = driver.contribution > 0 ? '+' : '';
-                    return (
-                      <div key={driver.feature} className="driver-row">
-                        <span className="driver-name" title={driver.feature}>
-                          {driver.label}
-                        </span>
-                        <div className="driver-bar-track">
-                          <div
-                            className={`driver-bar-fill ${barClass}`}
-                            style={{ width: `${Math.max(4, widthPct)}%` }}
-                          />
+                <div className="drivers-panel">
+                  <div className="drivers-list">
+                    {(activeResult.riskDrivers || []).map((driver) => {
+                      const widthPct = Math.min(
+                        100,
+                        Math.round(
+                          (Math.abs(driver.contribution) / maxDriverAbs) * 100
+                        )
+                      );
+                      const barClass =
+                        driver.direction === 'INCREASES_RISK'
+                          ? 'up'
+                          : driver.direction === 'DECREASES_RISK'
+                          ? 'down'
+                          : 'neutral';
+                      const sign = driver.contribution > 0 ? '+' : '';
+                      return (
+                        <div key={driver.feature} className="driver-row">
+                          <span className="driver-name" title={driver.feature}>
+                            {driver.label}
+                          </span>
+                          <div className="driver-bar-track">
+                            <div
+                              className={`driver-bar-fill ${barClass}`}
+                              style={{
+                                width:
+                                  Math.abs(driver.contribution) < 0.001
+                                    ? '3%'
+                                    : `${Math.max(4, widthPct)}%`,
+                              }}
+                            />
+                          </div>
+                          <span className={`driver-val ${barClass}`}>
+                            {sign}
+                            {driver.contribution.toFixed(3)}
+                          </span>
                         </div>
-                        <span className="driver-val">
-                          {sign}
-                          {driver.contribution.toFixed(3)}
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="section-heading">Clinical Recommendations</div>
+                <div className="recs-cards">
+                  {(activeResult.recommendations || []).map((rec, idx) => {
+                    const text = String(rec || '');
+                    const colonIdx = text.indexOf(':');
+                    const hasTitle = colonIdx > 0 && colonIdx < 48;
+                    const recTitle = hasTitle ? text.slice(0, colonIdx).trim() : `Action ${idx + 1}`;
+                    const recBody = hasTitle ? text.slice(colonIdx + 1).trim() : text;
+                    return (
+                      <div key={idx} className="rec-action-card">
+                        <span className="rec-action-num">
+                          {String(idx + 1).padStart(2, '0')}
                         </span>
+                        <div className="rec-action-content">
+                          <div className="rec-action-title">{recTitle}</div>
+                          <p className="rec-action-body">{recBody}</p>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
 
-                <div className="section-heading">Clinical Recommendations</div>
-                <ul className="recs-list">
-                  {(activeResult.recommendations || []).map((rec, idx) => (
-                    <li key={idx}>{rec}</li>
-                  ))}
-                </ul>
-
-                <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                <div className="score-card-actions">
                   <button
                     type="button"
-                    className="preset-btn"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                    onClick={() => setActiveTab('whatif')}
-                  >
-                    <FlaskConical size={15} />
-                    Simulate What-if Scenario
-                  </button>
-                  <button
-                    type="button"
-                    className="preset-btn"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    className="score-cta-primary"
                     onClick={() => setActiveTab('recommendations')}
                   >
                     <Sparkles size={15} />
                     Open Recommendation Engine
+                  </button>
+                  <button
+                    type="button"
+                    className="score-cta-secondary"
+                    onClick={() => setActiveTab('whatif')}
+                  >
+                    <FlaskConical size={15} />
+                    Simulate What-if Scenario
                   </button>
                 </div>
               </>
@@ -2170,40 +2254,47 @@ export default function App() {
         <MedicalRecordGovernance activeActor={activeActor} />
         )}
 
-        {effectiveTab === 'profile' && (
-        <PatientProfile360
-          patients={uniquePatients}
-          patientCode={selectedPatientCode || uniquePatients[0]?.patientCode || ''}
-          perms={perms}
-          activeActor={activeActor}
-          onSelectPatientCode={(code) => handleSelectPatientCode(code)}
-          onBackToPatients={() =>
-            setActiveTab(isTabAllowedForRole('history', activeActor.role) ? 'history' : 'dashboard')
-          }
-          onNewAssessmentForPatient={(prof) => {
-            setForm((prev) => ({
-              ...prev,
-              patientName: prof.patientName,
-              patientCode: prof.patientCode,
-              age: prof.age,
-              gender: prof.gender,
-            }));
-            setActiveTab(isTabAllowedForRole('calculator', activeActor.role) ? 'calculator' : 'whatif');
-          }}
-          onInspectAssessment={(item) => {
-            setActiveResult(item);
-            if (isTabAllowedForRole('calculator', activeActor.role)) {
-              setActiveTab('calculator');
-            }
-          }}
-          onOpenRecommendations={(item) => {
-            setActiveResult(item);
-            if (isTabAllowedForRole('recommendations', activeActor.role)) {
-              setActiveTab('recommendations');
-            }
-          }}
-        />
-        )}
+        {effectiveTab === 'profile' &&
+          (profileMode === 'full' ? (
+            <PatientProfile360
+              patients={uniquePatients}
+              patientCode={selectedPatientCode || uniquePatients[0]?.patientCode || ''}
+              perms={perms}
+              activeActor={activeActor}
+              onSelectPatientCode={(code) => handleSelectPatientCode(code)}
+              onBackToPatients={() => setProfileMode('mapping')}
+              onNewAssessmentForPatient={(prof) => {
+                setForm((prev) => ({
+                  ...prev,
+                  patientName: prof.patientName,
+                  patientCode: prof.patientCode,
+                  age: prof.age,
+                  gender: prof.gender,
+                }));
+                setActiveTab(isTabAllowedForRole('calculator', activeActor.role) ? 'calculator' : 'whatif');
+              }}
+              onInspectAssessment={(item) => {
+                setActiveResult(item);
+                if (isTabAllowedForRole('calculator', activeActor.role)) {
+                  setActiveTab('calculator');
+                }
+              }}
+              onOpenRecommendations={(item) => {
+                setActiveResult(item);
+                if (isTabAllowedForRole('recommendations', activeActor.role)) {
+                  setActiveTab('recommendations');
+                }
+              }}
+            />
+          ) : (
+            <PatientDoctorMappingView
+              assessments={allAssessments}
+              onOpenFullProfile={(code) => {
+                handleSelectPatientCode(code);
+                setProfileMode('full');
+              }}
+            />
+          ))}
 
         {effectiveTab === 'ailab' && (
         <AiClinicalLab

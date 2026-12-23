@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -69,6 +69,18 @@ const SLIDERS = [
   { key: 'daysSinceLastVisit', label: 'Days Since Last Visit', min: 0, max: 365, step: 1 },
 ];
 
+const SAVED_SCENARIOS_KEY = 'risklens_saved_whatif_scenarios_v1';
+
+function loadSavedScenarios() {
+  try {
+    const raw = localStorage.getItem(SAVED_SCENARIOS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function WhatIfSimulator({
   assessments,
   selectedAssessment,
@@ -79,13 +91,25 @@ export default function WhatIfSimulator({
   const [simResult, setSimResult] = useState(null);
   const [running, setRunning] = useState(false);
   const [simError, setSimError] = useState('');
-  const [savedScenarios, setSavedScenarios] = useState([]);
+  const [savedScenarios, setSavedScenarios] = useState(loadSavedScenarios);
+  const [justSaved, setJustSaved] = useState(false);
   const [targetScore, setTargetScore] = useState(35);
   const [optimizing, setOptimizing] = useState(false);
   const [optResult, setOptResult] = useState(null);
   const [optError, setOptError] = useState('');
+  const reqSeqRef = useRef(0);
 
   const baseline = selectedAssessment || assessments[0] || null;
+
+  const isModified =
+    Boolean(baseline && inputs) &&
+    (Number(inputs.age) !== Number(baseline.age) ||
+      String(inputs.gender) !== String(baseline.gender) ||
+      Number(inputs.previousVisits) !== Number(baseline.previousVisits) ||
+      Number(inputs.previousInpatients) !== Number(baseline.previousInpatients) ||
+      Number(inputs.conditionCount) !== Number(baseline.conditionCount) ||
+      Number(inputs.medicationCount) !== Number(baseline.medicationCount) ||
+      Number(inputs.daysSinceLastVisit) !== Number(baseline.daysSinceLastVisit));
 
   useEffect(() => {
     if (!baseline) {
@@ -107,6 +131,49 @@ export default function WhatIfSimulator({
     setOptResult(null);
     setOptError('');
   }, [baseline?.id]);
+
+  // Auto-simulate live whenever any input/slider changes (debounced 250ms)
+  useEffect(() => {
+    if (!baseline || !inputs || !isModified) return undefined;
+    const seq = ++reqSeqRef.current;
+    const timer = setTimeout(async () => {
+      setRunning(true);
+      setSimError('');
+      try {
+        const res = await simulateScenario({
+          baselineAssessmentId: baseline.id,
+          age: Number(inputs.age),
+          gender: inputs.gender,
+          previousVisits: Number(inputs.previousVisits),
+          previousInpatients: Number(inputs.previousInpatients),
+          conditionCount: Number(inputs.conditionCount),
+          medicationCount: Number(inputs.medicationCount),
+          daysSinceLastVisit: Number(inputs.daysSinceLastVisit),
+        });
+        if (reqSeqRef.current === seq) {
+          setSimResult(res);
+        }
+      } catch (err) {
+        if (reqSeqRef.current === seq) {
+          setSimError(err.message || 'Simulation failed.');
+        }
+      } finally {
+        if (reqSeqRef.current === seq) {
+          setRunning(false);
+        }
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [
+    baseline?.id,
+    inputs?.age,
+    inputs?.gender,
+    inputs?.previousVisits,
+    inputs?.previousInpatients,
+    inputs?.conditionCount,
+    inputs?.medicationCount,
+    inputs?.daysSinceLastVisit,
+  ]);
 
   async function handleRunOptimizer() {
     if (!baseline) return;
@@ -181,6 +248,7 @@ export default function WhatIfSimulator({
   async function handleRunScenario(e) {
     if (e) e.preventDefault();
     if (!baseline || !inputs) return;
+    const seq = ++reqSeqRef.current;
     setRunning(true);
     setSimError('');
     try {
@@ -194,13 +262,27 @@ export default function WhatIfSimulator({
         medicationCount: Number(inputs.medicationCount),
         daysSinceLastVisit: Number(inputs.daysSinceLastVisit),
       });
-      setSimResult(res);
+      if (reqSeqRef.current === seq) {
+        setSimResult(res);
+      }
     } catch (err) {
-      setSimError(err.message || 'Simulation failed.');
+      if (reqSeqRef.current === seq) {
+        setSimError(err.message || 'Simulation failed.');
+      }
     } finally {
-      setRunning(false);
+      if (reqSeqRef.current === seq) {
+        setRunning(false);
+      }
     }
   }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_SCENARIOS_KEY, JSON.stringify(savedScenarios));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedScenarios]);
 
   function handleSaveScenario() {
     if (!simResult || !baseline) return;
@@ -217,6 +299,8 @@ export default function WhatIfSimulator({
       savedAt: new Date().toLocaleTimeString(),
     };
     setSavedScenarios((prev) => [entry, ...prev]);
+    setJustSaved(true);
+    setTimeout(() => setJustSaved(false), 1500);
   }
 
   if (!baseline || !inputs) {
@@ -309,7 +393,7 @@ export default function WhatIfSimulator({
             <form className="whatif-inputs-card" onSubmit={handleRunScenario}>
               <h3>Adjust Patient Inputs</h3>
               <p className="whatif-helper">
-                Change the values below to see how the risk score might change.
+                Adjust any slider below — the modified score updates automatically.
               </p>
 
               <div className="whatif-control-row">
@@ -436,10 +520,6 @@ export default function WhatIfSimulator({
               <div className="ai-opt-head">
                 <div>
                   <h3>AI Care-Path Optimizer</h3>
-                  <p className="whatif-helper" style={{ marginBottom: 0 }}>
-                    Uses LightGBM counterfactual search + NVIDIA NIM to find minimal
-                    clinical changes that lower risk toward your target.
-                  </p>
                 </div>
               </div>
 
@@ -542,7 +622,7 @@ export default function WhatIfSimulator({
                 onClick={handleSaveScenario}
               >
                 <BookmarkPlus size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
-                Save Scenario
+                {justSaved ? 'Saved ✓' : 'Save Scenario'}
               </button>
             )}
           </div>
@@ -583,7 +663,9 @@ export default function WhatIfSimulator({
 
             {/* What-if Modified */}
             <div className="whatif-score-card modified">
-              <span className="whatif-pill modified">What-if (Modified)</span>
+              <span className="whatif-pill modified">
+                What-if (Modified){running ? ' • Updating...' : ''}
+              </span>
               {scenData ? (
                 <>
                   <div className="whatif-card-body">

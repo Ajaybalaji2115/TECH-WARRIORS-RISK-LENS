@@ -260,9 +260,6 @@ export default function AdminUserManagement({ activeActor }) {
               <Shield size={19} color="#0f766e" />
               User &amp; Role Provisioning
             </h2>
-            <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-              Only <strong>Admins</strong> can create new Admin or Doctor accounts. Patients register via Email/Password or Google SSO.
-            </p>
           </div>
           <button type="button" className="preset-btn" onClick={loadUsers} disabled={loading}>
             <RefreshCw size={14} />

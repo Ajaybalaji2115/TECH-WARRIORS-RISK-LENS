@@ -1,11 +1,8 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   GitCompareArrows,
   LineChart,
-  Minus,
   TrendingUp,
 } from 'lucide-react';
 
@@ -232,8 +229,9 @@ export default function RiskTrendPanel({
   onSelectAssessmentId,
 }) {
   const hasMultiplePoints = trend && trend.totalAssessments >= 2;
-  const pct = trend?.percentChangeFromPrevious ?? 0;
-  const delta = trend?.deltaFromPrevious ?? 0;
+  const latestPoint = trend?.timeline?.[trend.timeline.length - 1];
+  const latestLevel = latestPoint?.riskLevel || 'LOW';
+  const latestScoreClamped = Math.max(0, Math.min(100, Number(trend?.latestScore) || 0));
   const selectedAlerts = (risingAlerts || []).filter(
     (a) => !selectedPatientCode || a.patientCode === selectedPatientCode
   );
@@ -319,67 +317,31 @@ export default function RiskTrendPanel({
           </div>
         ) : (
           <>
-            <div className="trend-summary-grid">
-              <div className="trend-stat-box">
+            <div className={`trend-latest-card level-${latestLevel.toLowerCase()}`}>
+              <div className="trend-latest-main">
                 <span className="kpi-label">Latest Score</span>
-                <div className="trend-stat-value">
-                  {trend.latestScore.toFixed(1)}
-                  <span
-                    className={`risk-badge ${
-                      trend.timeline[trend.timeline.length - 1]?.riskLevel || 'LOW'
-                    }`}
-                  >
-                    {trend.timeline[trend.timeline.length - 1]?.riskLevel}
+                <div className="trend-latest-score-row">
+                  <span className="trend-latest-number">
+                    {trend.latestScore.toFixed(1)}
+                  </span>
+                  <span className="trend-latest-scale">/ 100</span>
+                  <span className={`risk-badge ${latestLevel}`}>
+                    {latestLevel}
                   </span>
                 </div>
               </div>
 
-              <div className="trend-stat-box">
-                <span className="kpi-label">Change vs Previous</span>
-                {hasMultiplePoints ? (
+              <div className="trend-latest-meter" aria-label={`Risk score ${latestScoreClamped.toFixed(1)} out of 100`}>
+                <div className="trend-latest-track">
                   <div
-                    className={`trend-stat-value ${
-                      delta > 0 ? 'delta-up' : delta < 0 ? 'delta-down' : ''
-                    }`}
-                  >
-                    {delta > 0 ? (
-                      <ArrowUpRight size={18} />
-                    ) : delta < 0 ? (
-                      <ArrowDownRight size={18} />
-                    ) : (
-                      <Minus size={18} />
-                    )}
-                    {delta >= 0 ? '+' : ''}
-                    {delta.toFixed(1)} pts ({pct >= 0 ? '+' : ''}
-                    {pct.toFixed(1)}%)
-                  </div>
-                ) : (
-                  <div className="trend-stat-muted">Need 2+ visits</div>
-                )}
-              </div>
-
-              <div className="trend-stat-box">
-                <span className="kpi-label">Change vs Baseline</span>
-                {hasMultiplePoints ? (
-                  <div className="trend-stat-value">
-                    {trend.deltaFromBaseline >= 0 ? '+' : ''}
-                    {trend.deltaFromBaseline.toFixed(1)} pts (
-                    {trend.percentChangeFromBaseline >= 0 ? '+' : ''}
-                    {trend.percentChangeFromBaseline.toFixed(1)}%)
-                  </div>
-                ) : (
-                  <div className="trend-stat-muted">
-                    Baseline {trend.baselineScore.toFixed(1)}
-                  </div>
-                )}
-              </div>
-
-              <div className="trend-stat-box">
-                <span className="kpi-label">Trend Status</span>
-                <div className="trend-stat-value">
-                  <TrendingUp size={17} color="#0f766e" />
-                  {trend.trendDirection.replace('_', ' ')} ({trend.totalAssessments}{' '}
-                  visit{trend.totalAssessments === 1 ? '' : 's'})
+                    className={`trend-latest-fill level-${latestLevel.toLowerCase()}`}
+                    style={{ width: `${latestScoreClamped}%` }}
+                  />
+                </div>
+                <div className="trend-latest-ticks">
+                  <span>0</span>
+                  <span>50</span>
+                  <span>100</span>
                 </div>
               </div>
             </div>

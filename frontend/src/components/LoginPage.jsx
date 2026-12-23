@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   Ambulance,
+  ArrowLeft,
   ArrowRight,
   BedDouble,
   BrainCircuit,
@@ -34,6 +35,33 @@ import {
 const GOOGLE_CLIENT_ID =
   '596400670062-ge2o9okc7afst4r103nsss0lkvfiglgn.apps.googleusercontent.com';
 
+const PORTALS = [
+  {
+    role: 'ADMIN',
+    title: 'Admin',
+    heading: 'Admin Login',
+    subtitle: 'Hospital Governance',
+    logo: '/role-admin.jpg',
+    emailPlaceholder: 'admin@risklens.health',
+  },
+  {
+    role: 'DOCTOR',
+    title: 'Doctor',
+    heading: 'Doctor Login',
+    subtitle: 'Clinical Workspace',
+    logo: '/role-doctor.jpg',
+    emailPlaceholder: 'doctor@risklens.health',
+  },
+  {
+    role: 'PATIENT',
+    title: 'Patient',
+    heading: 'Patient Login',
+    subtitle: 'Personal Care Portal',
+    logo: '/role-patient.jpg',
+    emailPlaceholder: 'patient@example.com',
+  },
+];
+
 const ORBIT_ICONS = [
   { icon: HeartPulse, label: 'LightGBM Risk Engine', color: '#e11d48', bg: '#ffe4e6' },
   { icon: Stethoscope, label: 'Clinical Triage', color: '#0284c7', bg: '#e0f2fe' },
@@ -50,6 +78,7 @@ const ORBIT_ICONS = [
 ];
 
 export default function LoginPage({ onAuthenticated }) {
+  const [selectedRole, setSelectedRole] = useState(null); // null | 'ADMIN' | 'DOCTOR' | 'PATIENT'
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -63,6 +92,7 @@ export default function LoginPage({ onAuthenticated }) {
   const [hoveredOrbit, setHoveredOrbit] = useState(null);
 
   const googleBtnRef = useRef(null);
+  const activePortal = PORTALS.find((p) => p.role === selectedRole) || null;
 
   function finishAuth(authRes, fallbackEmail = '') {
     onAuthenticated({
@@ -79,7 +109,24 @@ export default function LoginPage({ onAuthenticated }) {
     });
   }
 
+  function openPortal(role) {
+    setSelectedRole(role);
+    setMode('login');
+    setAuthError('');
+    setEmailInput('');
+    setPassInput('');
+    setShowPass(false);
+  }
+
+  function backToPortals() {
+    setSelectedRole(null);
+    setMode('login');
+    setAuthError('');
+    setGsiReady(false);
+  }
+
   useEffect(() => {
+    if (selectedRole !== 'PATIENT') return undefined;
     let cancelled = false;
     let timer = null;
 
@@ -100,9 +147,13 @@ export default function LoginPage({ onAuthenticated }) {
           setBusy(true);
           setAuthError('');
           try {
-            // Backend enforces: new Google accounts are ALWAYS created as PATIENT;
-            // existing accounts keep their DB role.
             const authRes = await loginWithGoogleToken(response.credential);
+            if (authRes.role !== 'PATIENT') {
+              setAuthError(
+                `This Google account is registered as ${authRes.role}. Please use the ${authRes.role} portal.`
+              );
+              return;
+            }
             finishAuth(authRes);
           } catch (err) {
             setAuthError(err.message || 'Google Sign-In verification failed.');
@@ -127,14 +178,14 @@ export default function LoginPage({ onAuthenticated }) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [onAuthenticated]);
+  }, [selectedRole, onAuthenticated]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setBusy(true);
     setAuthError('');
     try {
-      if (mode === 'register') {
+      if (selectedRole === 'PATIENT' && mode === 'register') {
         const authRes = await registerPatientAccount({
           fullName: fullName.trim(),
           email: emailInput.trim(),
@@ -144,6 +195,12 @@ export default function LoginPage({ onAuthenticated }) {
         finishAuth(authRes, emailInput.trim());
       } else {
         const authRes = await loginWithCredentials(emailInput.trim(), passInput);
+        if (selectedRole && authRes.role !== selectedRole) {
+          setAuthError(
+            `This account belongs to ${authRes.role}, not ${selectedRole}. Please sign in from the ${authRes.role} portal.`
+          );
+          return;
+        }
         finishAuth(authRes, emailInput.trim());
       }
     } catch (err) {
@@ -179,169 +236,229 @@ export default function LoginPage({ onAuthenticated }) {
 
       {/* Elevated Split Card */}
       <main className="hl-split-card">
-        {/* LEFT PANEL: Secure Login + Patient Self-Registration */}
+        {/* LEFT PANEL: Portal Selector OR Dedicated Role Login */}
         <section className="hl-card-left">
           <div className="hl-left-inner">
-            <div className="hl-brand-badge">
-              <HeartPulse size={18} />
-            </div>
+            {!activePortal ? (
+              <>
+                <div className="hl-brand-badge">
+                  <HeartPulse size={18} />
+                </div>
 
-            <div className="hl-form-header">
-              <h1>RISKLENS</h1>
-              <p>Healthcare Risk Management</p>
-            </div>
+                <div className="hl-form-header">
+                  <h1>RISKLENS</h1>
+                  <p>Select your portal to continue</p>
+                </div>
 
-            <div className="hl-active-user-caption">
-              {mode === 'login' ? (
-                <span>
-                  Sign in with your <strong>Admin</strong>, <strong>Doctor</strong>, or{' '}
-                  <strong>Patient</strong> account. Your role is assigned securely by the server.
-                </span>
-              ) : (
-                <span>
-                  Self-registration creates a <strong>Patient Portal</strong> account only.
-                  Admin &amp; Doctor accounts are created by an Administrator.
-                </span>
-              )}
-            </div>
+                <div className="hl-portal-grid" role="group" aria-label="Choose Login Portal">
+                  {PORTALS.map((portal) => (
+                    <button
+                      key={portal.role}
+                      type="button"
+                      className={`hl-portal-card role-${portal.role.toLowerCase()}`}
+                      onClick={() => openPortal(portal.role)}
+                    >
+                      <div className="hl-portal-logo-wrap">
+                        <img
+                          src={portal.logo}
+                          alt={`${portal.title} logo`}
+                          className="hl-portal-logo-img"
+                        />
+                      </div>
+                      <div className="hl-portal-text">
+                        <strong>{portal.title}</strong>
+                        <span>{portal.subtitle}</span>
+                      </div>
+                      <ArrowRight size={17} className="hl-portal-arrow" />
+                    </button>
+                  ))}
+                </div>
 
-            {authError && (
-              <div className="hl-error-pill">
-                <AlertCircle size={15} />
-                <span>{authError}</span>
-              </div>
-            )}
+                <div className="hl-dev-credit">
+                  Powered by <strong>RiskLens</strong>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="hl-back-portal-btn"
+                  onClick={backToPortals}
+                >
+                  <ArrowLeft size={14} />
+                  <span>All Portals</span>
+                </button>
 
-            <form onSubmit={handleSubmit} className="hl-form">
-              {mode === 'register' && (
-                <>
+                <div className="hl-selected-portal-head">
+                  <div className={`hl-portal-logo-wrap lg role-${activePortal.role.toLowerCase()}`}>
+                    <img
+                      src={activePortal.logo}
+                      alt={`${activePortal.title} logo`}
+                      className="hl-portal-logo-img"
+                    />
+                  </div>
+                  <div className="hl-form-header" style={{ marginBottom: 0 }}>
+                    <h1>{activePortal.heading}</h1>
+                    <p>{activePortal.subtitle}</p>
+                  </div>
+                </div>
+
+                {authError && (
+                  <div className="hl-error-pill">
+                    <AlertCircle size={15} />
+                    <span>{authError}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmit} className="hl-form">
+                  {selectedRole === 'PATIENT' && mode === 'register' && (
+                    <>
+                      <div className="hl-float-field with-icon">
+                        <label htmlFor="hl-full-name">Full Name</label>
+                        <User size={15} className="hl-field-prefix" />
+                        <input
+                          id="hl-full-name"
+                          type="text"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Your full name"
+                          required
+                        />
+                      </div>
+                      <div className="hl-float-field with-icon">
+                        <label htmlFor="hl-phone">Phone (Optional)</label>
+                        <Phone size={15} className="hl-field-prefix" />
+                        <input
+                          id="hl-phone"
+                          type="tel"
+                          value={phoneNumber}
+                          onChange={(e) => setPhoneNumber(e.target.value)}
+                          placeholder="+91 98765 43210"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <div className="hl-float-field with-icon">
-                    <label htmlFor="hl-full-name">Full Name</label>
-                    <User size={15} className="hl-field-prefix" />
+                    <label htmlFor="hl-staff-email">Email Address</label>
+                    <Mail size={15} className="hl-field-prefix" />
                     <input
-                      id="hl-full-name"
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your full name"
+                      id="hl-staff-email"
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder={activePortal.emailPlaceholder}
+                      autoComplete="email"
                       required
                     />
                   </div>
+
                   <div className="hl-float-field with-icon">
-                    <label htmlFor="hl-phone">Phone (Optional)</label>
-                    <Phone size={15} className="hl-field-prefix" />
+                    <label htmlFor="hl-staff-pass">Password</label>
+                    <Lock size={15} className="hl-field-prefix" />
                     <input
-                      id="hl-phone"
-                      type="tel"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+91 98765 43210"
+                      id="hl-staff-pass"
+                      type={showPass ? 'text' : 'password'}
+                      value={passInput}
+                      onChange={(e) => setPassInput(e.target.value)}
+                      placeholder={
+                        selectedRole === 'PATIENT' && mode === 'register'
+                          ? 'At least 6 characters'
+                          : 'Enter your password'
+                      }
+                      autoComplete={
+                        selectedRole === 'PATIENT' && mode === 'register'
+                          ? 'new-password'
+                          : 'current-password'
+                      }
+                      minLength={
+                        selectedRole === 'PATIENT' && mode === 'register' ? 6 : undefined
+                      }
+                      required
                     />
+                    <button
+                      type="button"
+                      className="hl-eye-btn"
+                      onClick={() => setShowPass((v) => !v)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                    >
+                      {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
                   </div>
-                </>
-              )}
 
-              <div className="hl-float-field with-icon">
-                <label htmlFor="hl-staff-email">Email Address</label>
-                <Mail size={15} className="hl-field-prefix" />
-                <input
-                  id="hl-staff-email"
-                  type="email"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="name@example.com"
-                  autoComplete="email"
-                  required
-                />
-              </div>
+                  <button
+                    type="submit"
+                    className={`hl-submit-btn shimmer portal-${activePortal.role.toLowerCase()}`}
+                    disabled={busy}
+                  >
+                    <span>
+                      {busy
+                        ? mode === 'register'
+                          ? 'Creating Account...'
+                          : 'Signing in...'
+                        : selectedRole === 'PATIENT' && mode === 'register'
+                        ? 'Create Patient Account'
+                        : `Sign In as ${activePortal.title}`}
+                    </span>
+                    <ArrowRight size={16} />
+                  </button>
+                </form>
 
-              <div className="hl-float-field with-icon">
-                <label htmlFor="hl-staff-pass">Password</label>
-                <Lock size={15} className="hl-field-prefix" />
-                <input
-                  id="hl-staff-pass"
-                  type={showPass ? 'text' : 'password'}
-                  value={passInput}
-                  onChange={(e) => setPassInput(e.target.value)}
-                  placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
-                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                  minLength={mode === 'register' ? 6 : undefined}
-                  required
-                />
-                <button
-                  type="button"
-                  className="hl-eye-btn"
-                  onClick={() => setShowPass((v) => !v)}
-                  aria-label={showPass ? 'Hide password' : 'Show password'}
-                >
-                  {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-              </div>
+                {selectedRole === 'PATIENT' && (
+                  <>
+                    <div className="hl-google-divider">
+                      <span>or continue with Google</span>
+                    </div>
 
-              <button type="submit" className="hl-submit-btn shimmer" disabled={busy}>
-                <span>
-                  {busy
-                    ? mode === 'register'
-                      ? 'Creating Account...'
-                      : 'Signing in...'
-                    : mode === 'register'
-                    ? 'Create Patient Account'
-                    : 'Sign In'}
-                </span>
-                <ArrowRight size={16} />
-              </button>
-            </form>
+                    <div className="hl-google-btn-holder">
+                      <div ref={googleBtnRef} />
+                      {!gsiReady && (
+                        <button
+                          type="button"
+                          className="hl-google-fallback"
+                          onClick={() => window.google?.accounts?.id?.prompt?.()}
+                        >
+                          Continue with Google
+                        </button>
+                      )}
+                    </div>
 
-            <div className="hl-google-divider">
-              <span>or continue with Google (Patient Portal)</span>
-            </div>
+                    <div className="hl-seg-bar" role="tablist" aria-label="Authentication Mode">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'login'}
+                        className={`hl-seg-btn ${mode === 'login' ? 'active' : ''}`}
+                        onClick={() => {
+                          setMode('login');
+                          setAuthError('');
+                        }}
+                      >
+                        <LogIn size={14} />
+                        <span>Sign In</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'register'}
+                        className={`hl-seg-btn ${mode === 'register' ? 'active' : ''}`}
+                        onClick={() => {
+                          setMode('register');
+                          setAuthError('');
+                        }}
+                      >
+                        <UserPlus size={14} />
+                        <span>Patient Sign Up</span>
+                      </button>
+                    </div>
+                  </>
+                )}
 
-            <div className="hl-google-btn-holder">
-              <div ref={googleBtnRef} />
-              {!gsiReady && (
-                <button
-                  type="button"
-                  className="hl-google-fallback"
-                  onClick={() => window.google?.accounts?.id?.prompt?.()}
-                >
-                  Continue with Google
-                </button>
-              )}
-            </div>
-
-            {/* Clean Mode Switcher: Sign In vs Patient Register (NO role picker!) */}
-            <div className="hl-seg-bar" role="tablist" aria-label="Authentication Mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'login'}
-                className={`hl-seg-btn ${mode === 'login' ? 'active' : ''}`}
-                onClick={() => {
-                  setMode('login');
-                  setAuthError('');
-                }}
-              >
-                <LogIn size={14} />
-                <span>Sign In</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'register'}
-                className={`hl-seg-btn ${mode === 'register' ? 'active' : ''}`}
-                onClick={() => {
-                  setMode('register');
-                  setAuthError('');
-                }}
-              >
-                <UserPlus size={14} />
-                <span>Patient Sign Up</span>
-              </button>
-            </div>
-
-            <div className="hl-dev-credit">
-              Powered by <strong>RiskLens</strong> • Admin-Controlled RBAC
-            </div>
+                <div className="hl-dev-credit">
+                  Powered by <strong>RiskLens</strong>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -395,7 +512,7 @@ export default function LoginPage({ onAuthenticated }) {
 
           <div className="hl-right-pill">
             <Sparkles size={13} color="#0097a7" />
-            <span>Admin • Doctor • Patient — Verified Access Control</span>
+            <span>Admin • Doctor • Patient</span>
           </div>
         </section>
 
@@ -407,15 +524,14 @@ export default function LoginPage({ onAuthenticated }) {
           aria-hidden="true"
         >
           <path
-            d="M0,72 L0,52 L28,52 L28,36 L44,24 L60,36 L60,52 L92,52 L92,28 L124,28 L124,52 L145,52 L145,40 L170,40 L170,52 L215,52 L225,38 L235,52 L290,52 L310,44 L330,52 L390,52 L405,34 L420,52 L470,52 L485,22 L495,52 L505,40 L515,52 L560,52 L580,30 L615,30 L615,52 L650,52 L670,38 L690,52 L740,52 L755,26 L785,26 L800,52 L840,52 L855,34 L880,34 L895,52 L935,52 L945,28 L975,28 L985,52 L1000,52 L1000,72 Z"
-            fill="rgba(15, 76, 92, 0.055)"
+            d="M0 72 L0 54 L60 54 L60 36 L88 36 L88 54 L120 54 L120 44 L175 44 L175 54 L230 54 L230 22 L285 22 L285 54 L340 54 L340 48 L410 48 L410 54 L470 54 L470 30 L515 30 L515 54 L595 54 L595 38 L645 38 L645 54 L710 54 L710 26 L770 26 L770 54 L835 54 L835 42 L910 42 L910 54 L1000 54 L1000 72 Z"
+            fill="rgba(0,151,167,0.06)"
           />
           <polyline
-            className="hl-ecg-line"
+            points="0,48 210,48 228,48 238,34 248,60 258,20 268,54 278,48 480,48 498,48 508,34 518,60 528,20 538,54 548,48 760,48 778,48 788,36 798,58 808,26 818,52 828,48 1000,48"
             fill="none"
-            stroke="rgba(0, 151, 167, 0.24)"
+            stroke="rgba(0,151,167,0.16)"
             strokeWidth="1.6"
-            points="0,56 180,56 195,56 205,44 214,64 224,28 234,62 243,56 420,56 435,56 445,45 454,63 464,30 474,60 483,56 720,56 735,56 745,45 754,63 764,30 774,60 783,56 1000,56"
           />
         </svg>
       </main>

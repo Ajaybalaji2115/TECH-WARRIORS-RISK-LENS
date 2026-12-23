@@ -99,8 +99,6 @@ export const ROLE_ALLOWED_TABS = {
     'governance',
     'monitoring',
     'history',
-    'calculator',
-    'ailab',
     'profile',
   ],
   DOCTOR: [
@@ -262,6 +260,7 @@ export async function fetchPriorityQueue(mode = 'tie_break') {
     `${API_BASE}/assessments/priority-queue?mode=${encodeURIComponent(mode)}`,
     {
       headers: rbacHeaders(),
+      cache: 'no-store',
     }
   );
   return handleResponse(res);

@@ -176,10 +176,12 @@ export default function RecommendationsPanel({
           </div>
           <div>
             <h2>Intelligent Clinical Recommendation Engine</h2>
-            <p>
-              AI-powered, personalized care recommendations based on risk
-              prediction and key SHAP risk drivers.
-            </p>
+            {activeActor?.role !== 'DOCTOR' && (
+              <p>
+                AI-powered, personalized care recommendations based on risk
+                prediction and key SHAP risk drivers.
+              </p>
+            )}
           </div>
         </div>
 
