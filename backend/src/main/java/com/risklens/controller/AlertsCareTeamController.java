@@ -6,11 +6,14 @@ import com.risklens.dto.AssignCareTeamRequest;
 import com.risklens.dto.CareTeamOverviewResponse;
 import com.risklens.dto.UpdateUserRoleRequest;
 import com.risklens.model.AppNotification;
+import com.risklens.model.CareUser;
 import com.risklens.model.RiskAlert;
+import com.risklens.security.AuthInterceptor;
 import com.risklens.security.CareRbacPolicy;
 import com.risklens.security.CareRbacPolicy.CarePermission;
 import com.risklens.security.CareRbacPolicy.CareRole;
 import com.risklens.service.AlertsCareTeamService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -49,10 +52,12 @@ public class AlertsCareTeamController {
 
     @GetMapping("/care-teams/overview")
     public CareTeamOverviewResponse getOverview(
-            @RequestHeader(value = "X-User-Role", required = false, defaultValue = "ADMIN") String userRole
+            @RequestHeader(value = "X-User-Role", required = false) String userRole,
+            HttpServletRequest httpRequest
     ) {
         CareRbacPolicy.requirePermission(userRole, CarePermission.VIEW_OVERVIEW);
-        return service.getOverview();
+        CareUser actor = extractActor(httpRequest);
+        return service.getOverview(actor);
     }
 
     @PostMapping("/care-teams/evaluate")
@@ -107,22 +112,63 @@ public class AlertsCareTeamController {
         return service.updateAlertStatus(alertId, attributed);
     }
 
+    @GetMapping("/notifications/recipients")
+    public java.util.List<Map<String, Object>> getNotificationRecipients(
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
+    ) {
+        CareRole actorRole = CareRbacPolicy.requirePermission(userRole, CarePermission.VIEW_OVERVIEW);
+        if (actorRole != CareRole.ADMIN && actorRole != CareRole.DOCTOR) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only ADMIN or DOCTOR can list notification recipients."
+            );
+        }
+        return service.listActiveNotificationRecipients();
+    }
+
+    @PostMapping("/notifications/send")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AppNotification sendNotification(
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole,
+            HttpServletRequest httpRequest
+    ) {
+        CareRole actorRole = CareRbacPolicy.requirePermission(userRole, CarePermission.VIEW_OVERVIEW);
+        if (actorRole != CareRole.ADMIN && actorRole != CareRole.DOCTOR) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only ADMIN or DOCTOR can send notifications."
+            );
+        }
+        CareUser actor = extractActor(httpRequest);
+        return service.sendCustomNotification(actor, body);
+    }
+
     @PatchMapping("/notifications/{id}/read")
     public AppNotification markNotificationRead(
             @PathVariable Long id,
-            @RequestHeader(value = "X-User-Role", required = false, defaultValue = "ADMIN") String userRole
+            @RequestHeader(value = "X-User-Role", required = false) String userRole,
+            HttpServletRequest httpRequest
     ) {
         CareRbacPolicy.requirePermission(userRole, CarePermission.NOTIFICATION_READ);
-        return service.markNotificationRead(id);
+        CareUser actor = extractActor(httpRequest);
+        return service.markNotificationRead(id, actor);
     }
 
     @PostMapping("/notifications/read-all")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void markAllRead(
-            @RequestHeader(value = "X-User-Role", required = false, defaultValue = "ADMIN") String userRole
+            @RequestHeader(value = "X-User-Role", required = false) String userRole,
+            HttpServletRequest httpRequest
     ) {
         CareRbacPolicy.requirePermission(userRole, CarePermission.NOTIFICATION_READ);
-        service.markAllNotificationsRead();
+        CareUser actor = extractActor(httpRequest);
+        service.markAllNotificationsRead(actor);
+    }
+
+    private CareUser extractActor(HttpServletRequest request) {
+        Object attr = request.getAttribute(AuthInterceptor.ATTR_USER);
+        return attr instanceof CareUser u ? u : null;
     }
 
     private String formatActor(String userName, CareRole role) {

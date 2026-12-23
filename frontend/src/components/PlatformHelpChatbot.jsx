@@ -12,29 +12,19 @@ import { askPlatformHelp, isTabAllowedForRole } from '../api/risklensApi';
 
 const ROLE_QUICK_QUESTIONS = {
   PATIENT: [
-    'How do I select my Nurse Care Manager and Doctor?',
-    'How will I know when my request is accepted or rejected?',
-    'What do In-App, Email, and SMS notification statuses mean?',
-  ],
-  NURSE: [
-    'How do I accept or reject incoming patient requests?',
-    'Why is the Resolve alert button locked for Nurse?',
-    'How do I use the AI Clinical Note Extractor?',
-  ],
-  CARE_MANAGER: [
-    'How do I assign a full care team and create care plans?',
-    'How do I accept or reject patient selection requests?',
-    'How do I run the What-if Simulator & AI Care-Path Optimizer?',
+    'How do I select a Doctor in Find Doctor?',
+    'How do I view my medical history or request a correction?',
+    'How will I know when my doctor request is accepted?',
   ],
   DOCTOR: [
+    'How do I score a patient in Patient Assessment?',
     'How do I approve clinical recommendations and resolve alerts?',
     'How does the AI 90-Day Trajectory Forecaster work?',
-    'How do I generate a multilingual AI SBAR Handoff?',
   ],
   ADMIN: [
-    'How do I manage RBAC staff roles and alert thresholds?',
-    'How do Model & Fairness monitoring and drift alerts work?',
-    'How does Patient-to-Nurse/Doctor selection work end-to-end?',
+    'How do I create a new Doctor or Admin account?',
+    'How do I edit or delete a user in User Management?',
+    'How do I configure alert thresholds and Medical Record Governance?',
   ],
 };
 
@@ -44,11 +34,13 @@ export default function PlatformHelpChatbot({ activeActor, onNavigateTab }) {
   const [loading, setLoading] = useState(false);
   const role = activeActor?.role || 'PATIENT';
 
+  const welcomeText = `Hi ${activeActor?.fullName || 'there'}! I'm RiskLens Guide AI. Ask me only about the pages available in your ${role} workspace.`;
+
   const [messages, setMessages] = useState([
     {
       id: 'guide-welcome',
       sender: 'bot',
-      text: `Hi ${activeActor?.fullName || 'there'}! I'm RiskLens Guide AI. Ask me anything about using your ${role} workspace, team selection, alerts, or AI tools.`,
+      text: welcomeText,
       steps: [],
       suggestedPage: null,
       followUps: ROLE_QUICK_QUESTIONS[role] || ROLE_QUICK_QUESTIONS.PATIENT,
@@ -63,18 +55,17 @@ export default function PlatformHelpChatbot({ activeActor, onNavigateTab }) {
   }, [messages, loading, open]);
 
   useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id === 'guide-welcome') {
-        return [
-          {
-            ...prev[0],
-            text: `Hi ${activeActor?.fullName || 'there'}! I'm RiskLens Guide AI. Ask me anything about using your ${role} workspace, team selection, alerts, or AI tools.`,
-            followUps: ROLE_QUICK_QUESTIONS[role] || ROLE_QUICK_QUESTIONS.PATIENT,
-          },
-        ];
-      }
-      return prev;
-    });
+    setMessages([
+      {
+        id: 'guide-welcome',
+        sender: 'bot',
+        text: `Hi ${activeActor?.fullName || 'there'}! I'm RiskLens Guide AI. Ask me only about the pages available in your ${role} workspace.`,
+        steps: [],
+        suggestedPage: null,
+        followUps: ROLE_QUICK_QUESTIONS[role] || ROLE_QUICK_QUESTIONS.PATIENT,
+        engineSource: 'RISKLENS_GUIDE',
+      },
+    ]);
   }, [role, activeActor?.fullName]);
 
   async function sendQuestion(qText) {
@@ -141,7 +132,7 @@ export default function PlatformHelpChatbot({ activeActor, onNavigateTab }) {
                   <strong>RiskLens AI Guide</strong>
                   <span className="phelp-live-dot" />
                 </div>
-                <span>Ask any doubt about using the platform ({role})</span>
+                <span>Guide for your {role} pages only</span>
               </div>
             </div>
             <button
@@ -239,7 +230,7 @@ export default function PlatformHelpChatbot({ activeActor, onNavigateTab }) {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask how to use any RiskLens feature..."
+              placeholder={`Ask about your ${role} pages...`}
               disabled={loading}
             />
             <button type="submit" disabled={loading || !input.trim()} aria-label="Send question">

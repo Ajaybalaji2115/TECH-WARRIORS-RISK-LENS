@@ -1,6 +1,9 @@
 package com.risklens.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+
+import java.time.Instant;
 
 @Entity
 @Table(name = "users")
@@ -14,13 +17,28 @@ public class CareUser {
     private String fullName;
 
     @Column(nullable = false, length = 30)
-    private String role; // DOCTOR, NURSE, CARE_MANAGER, ADMIN
+    private String role; // ADMIN, DOCTOR, PATIENT
 
     @Column(length = 80)
     private String specialty;
 
     @Column(nullable = false, length = 120)
     private String email;
+
+    @JsonIgnore
+    @Column(length = 255)
+    private String passwordHash;
+
+    @Column(nullable = false, length = 20)
+    private String status = "ACTIVE"; // ACTIVE, DISABLED
+
+    @Column(nullable = false, length = 20)
+    private String authProvider = "LOCAL"; // LOCAL, GOOGLE
+
+    @Column(length = 120)
+    private String createdBy;
+
+    private Instant createdAt;
 
     private Integer experienceYears;
 
@@ -38,6 +56,19 @@ public class CareUser {
 
     @Column(length = 40)
     private String patientCode;
+
+    @PrePersist
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = Instant.now();
+        }
+        if (this.status == null || this.status.isBlank()) {
+            this.status = "ACTIVE";
+        }
+        if (this.authProvider == null || this.authProvider.isBlank()) {
+            this.authProvider = "LOCAL";
+        }
+    }
 
     public Long getId() {
         return id;
@@ -77,6 +108,46 @@ public class CareUser {
 
     public void setEmail(String email) {
         this.email = email;
+    }
+
+    public String getPasswordHash() {
+        return passwordHash;
+    }
+
+    public void setPasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getAuthProvider() {
+        return authProvider;
+    }
+
+    public void setAuthProvider(String authProvider) {
+        this.authProvider = authProvider;
+    }
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(String createdBy) {
+        this.createdBy = createdBy;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
     }
 
     public Integer getExperienceYears() {

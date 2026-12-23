@@ -15,7 +15,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { reviewRecommendation } from '../api/risklensApi';
+import { regenerateAiRecommendations, reviewRecommendation } from '../api/risklensApi';
 
 function RecGauge({ score, riskLevel }) {
   const radius = 46;
@@ -98,7 +98,24 @@ export default function RecommendationsPanel({
 }) {
   const canReview = perms ? Boolean(perms.RECOMMENDATION_REVIEW) : true;
   const [updatingId, setUpdatingId] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
   const [reviewError, setReviewError] = useState('');
+
+  async function handleRegenerateAi() {
+    if (!assessment || regenerating) return;
+    setRegenerating(true);
+    setReviewError('');
+    try {
+      const updated = await regenerateAiRecommendations(assessment.id);
+      if (updated && onAssessmentUpdated) {
+        onAssessmentUpdated(updated);
+      }
+    } catch (err) {
+      setReviewError(err.message || 'Unable to generate AI recommendations right now.');
+    } finally {
+      setRegenerating(false);
+    }
+  }
 
   const assessment = selectedAssessment || assessments[0] || null;
 
@@ -171,6 +188,18 @@ export default function RecommendationsPanel({
             <Calendar size={14} />
             Last Assessment: {new Date(assessment.createdAt).toLocaleDateString()}
           </span>
+          {canReview && (
+            <button
+              type="button"
+              className="new-assess-btn"
+              disabled={regenerating}
+              onClick={handleRegenerateAi}
+              style={{ padding: '7px 13px', fontSize: '0.8rem' }}
+            >
+              <Sparkles size={14} />
+              {regenerating ? 'Generating AI...' : 'Generate Real AI Recommendations'}
+            </button>
+          )}
           <select
             aria-label="Select patient assessment for recommendations"
             className="rec-patient-select"

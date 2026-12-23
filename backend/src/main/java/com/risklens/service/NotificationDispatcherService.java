@@ -139,7 +139,7 @@ public class NotificationDispatcherService {
         notificationRepository.save(n);
     }
 
-    private void sendEmailWithRetry(
+    public void sendEmailWithRetry(
             Long userId,
             String name,
             String role,

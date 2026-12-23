@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -13,42 +13,26 @@ import {
   FlaskConical,
   HeartPulse,
   Lock,
+  LogIn,
   Mail,
   Microscope,
+  Phone,
   Pill,
-  Shield,
   ShieldCheck,
   Sparkles,
   Stethoscope,
   Syringe,
   User,
-  Users,
+  UserPlus,
 } from 'lucide-react';
 import {
-  fetchAuthDirectory,
+  loginWithCredentials,
   loginWithGoogleToken,
-  loginWithStaffAccount,
-  ROLE_ALLOWED_TABS,
+  registerPatientAccount,
 } from '../api/risklensApi';
 
 const GOOGLE_CLIENT_ID =
   '596400670062-ge2o9okc7afst4r103nsss0lkvfiglgn.apps.googleusercontent.com';
-
-const ROLE_ORDER = [
-  { role: 'ADMIN', short: 'Admin', icon: Shield },
-  { role: 'DOCTOR', short: 'Doctor', icon: Stethoscope },
-  { role: 'CARE_MANAGER', short: 'Care Mgr', icon: Users },
-  { role: 'NURSE', short: 'Nurse', icon: HeartPulse },
-  { role: 'PATIENT', short: 'Patient', icon: User },
-];
-
-const FALLBACK_USERS = [
-  { id: 1, fullName: 'Admin Coordinator', role: 'ADMIN', email: 'admin@risklens.health', specialty: 'Clinical Operations' },
-  { id: 2, fullName: 'Dr. Karthik S', role: 'DOCTOR', email: 'karthik.s@risklens.health', specialty: 'Cardiology' },
-  { id: 3, fullName: 'Arun P', role: 'CARE_MANAGER', email: 'arun.p@risklens.health', specialty: 'Care Coordination' },
-  { id: 4, fullName: 'Nurse Divya R', role: 'NURSE', email: 'divya.r@risklens.health', specialty: 'Chronic Care Monitoring' },
-  { id: 8, fullName: 'Aarav Sharma', role: 'PATIENT', email: 'aarav.sharma@risklens.health', specialty: 'Patient Portal', patientCode: 'RL-1042' },
-];
 
 const ORBIT_ICONS = [
   { icon: HeartPulse, label: 'LightGBM Risk Engine', color: '#e11d48', bg: '#ffe4e6' },
@@ -66,13 +50,12 @@ const ORBIT_ICONS = [
 ];
 
 export default function LoginPage({ onAuthenticated }) {
-  const [directory, setDirectory] = useState(FALLBACK_USERS);
-  const [selectedRole, setSelectedRole] = useState('ADMIN');
-  const [emailInput, setEmailInput] = useState('admin@risklens.health');
-  const [passInput, setPassInput] = useState('risklens@2026');
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [passInput, setPassInput] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
-  const [showRoleGuide, setShowRoleGuide] = useState(false);
 
   const [authError, setAuthError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -80,30 +63,21 @@ export default function LoginPage({ onAuthenticated }) {
   const [hoveredOrbit, setHoveredOrbit] = useState(null);
 
   const googleBtnRef = useRef(null);
-  const selectedRoleRef = useRef(selectedRole);
-  selectedRoleRef.current = selectedRole;
 
-  useEffect(() => {
-    fetchAuthDirectory()
-      .then((res) => {
-        if (Array.isArray(res?.users) && res.users.length > 0) {
-          setDirectory(res.users);
-          const firstAdmin =
-            res.users.find((u) => u.role === 'ADMIN') || res.users[0];
-          setSelectedRole(firstAdmin.role);
-          setEmailInput(firstAdmin.email || '');
-        }
-      })
-      .catch(() => null);
-  }, []);
-
-  // Exactly 1 representative account per unique role (never 2 Doctors!)
-  const uniqueRoleProfiles = useMemo(() => {
-    return ROLE_ORDER.map((meta) => {
-      const user = directory.find((u) => u.role === meta.role);
-      return user ? { ...meta, user } : null;
-    }).filter(Boolean);
-  }, [directory]);
+  function finishAuth(authRes, fallbackEmail = '') {
+    onAuthenticated({
+      id: authRes.user?.id ?? 0,
+      fullName: authRes.user?.fullName || 'RiskLens User',
+      email: authRes.user?.email || fallbackEmail,
+      role: authRes.role,
+      specialty: authRes.user?.specialty || '',
+      patientCode: authRes.user?.patientCode || '',
+      authProvider: authRes.authProvider || 'LOCAL',
+      picture: authRes.picture || null,
+      token: authRes.token || '',
+      rbac: authRes.rbac || null,
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -126,23 +100,10 @@ export default function LoginPage({ onAuthenticated }) {
           setBusy(true);
           setAuthError('');
           try {
-            const roleToUse = selectedRoleRef.current || 'DOCTOR';
-            const authRes = await loginWithGoogleToken(
-              response.credential,
-              roleToUse,
-              true
-            );
-            onAuthenticated({
-              id: authRes.user?.id ?? 0,
-              fullName: authRes.user?.fullName || 'Google User',
-              email: authRes.user?.email || '',
-              role: authRes.role,
-              specialty: authRes.user?.specialty || 'Google SSO',
-              patientCode: authRes.user?.patientCode || '',
-              authProvider: authRes.authProvider,
-              picture: authRes.picture || null,
-              rbac: authRes.rbac || null,
-            });
+            // Backend enforces: new Google accounts are ALWAYS created as PATIENT;
+            // existing accounts keep their DB role.
+            const authRes = await loginWithGoogleToken(response.credential);
+            finishAuth(authRes);
           } catch (err) {
             setAuthError(err.message || 'Google Sign-In verification failed.');
           } finally {
@@ -168,45 +129,34 @@ export default function LoginPage({ onAuthenticated }) {
     };
   }, [onAuthenticated]);
 
-  function handleSelectRoleTab(item) {
-    setSelectedRole(item.role);
-    setEmailInput(item.user.email || '');
-    setAuthError('');
-  }
-
-  async function handleFormLogin(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
     setBusy(true);
     setAuthError('');
     try {
-      const matched = directory.find(
-        (u) => u.email?.toLowerCase() === emailInput.trim().toLowerCase()
-      );
-      const authRes = await loginWithStaffAccount({
-        userId: matched ? matched.id : null,
-        email: emailInput.trim(),
-      });
-      onAuthenticated({
-        id: authRes.user?.id ?? 0,
-        fullName: authRes.user?.fullName || 'Clinical Staff',
-        email: authRes.user?.email || emailInput.trim(),
-        role: authRes.role,
-        specialty: authRes.user?.specialty || 'Clinical Operations',
-        patientCode: authRes.user?.patientCode || '',
-        authProvider: authRes.authProvider || 'STAFF_DIRECTORY',
-        picture: null,
-        rbac: authRes.rbac || null,
-      });
+      if (mode === 'register') {
+        const authRes = await registerPatientAccount({
+          fullName: fullName.trim(),
+          email: emailInput.trim(),
+          password: passInput,
+          phoneNumber: phoneNumber.trim(),
+        });
+        finishAuth(authRes, emailInput.trim());
+      } else {
+        const authRes = await loginWithCredentials(emailInput.trim(), passInput);
+        finishAuth(authRes, emailInput.trim());
+      }
     } catch (err) {
       setAuthError(
-        err.message || 'Staff email not found. Pick a role tab or use Continue with Google.'
+        err.message ||
+          (mode === 'register'
+            ? 'Unable to create patient account.'
+            : 'Invalid email or password.')
       );
     } finally {
       setBusy(false);
     }
   }
-
-  const activeProfile = uniqueRoleProfiles.find((p) => p.role === selectedRole);
 
   return (
     <div className="hl-login-stage">
@@ -229,7 +179,7 @@ export default function LoginPage({ onAuthenticated }) {
 
       {/* Elevated Split Card */}
       <main className="hl-split-card">
-        {/* LEFT PANEL: Refined, Animated Clinical Sign-In */}
+        {/* LEFT PANEL: Secure Login + Patient Self-Registration */}
         <section className="hl-card-left">
           <div className="hl-left-inner">
             <div className="hl-brand-badge">
@@ -241,33 +191,19 @@ export default function LoginPage({ onAuthenticated }) {
               <p>Healthcare Risk Management</p>
             </div>
 
-            {/* Segmented 4-Role Switcher (Strictly 1 per Role) */}
-            <div className="hl-seg-bar" role="tablist" aria-label="Select RBAC Role">
-              {uniqueRoleProfiles.map((item) => {
-                const Icon = item.icon;
-                const isActive = selectedRole === item.role;
-                return (
-                  <button
-                    key={item.role}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className={`hl-seg-btn ${isActive ? 'active' : ''}`}
-                    onClick={() => handleSelectRoleTab(item)}
-                  >
-                    <Icon size={13} />
-                    <span>{item.short}</span>
-                  </button>
-                );
-              })}
+            <div className="hl-active-user-caption">
+              {mode === 'login' ? (
+                <span>
+                  Sign in with your <strong>Admin</strong>, <strong>Doctor</strong>, or{' '}
+                  <strong>Patient</strong> account. Your role is assigned securely by the server.
+                </span>
+              ) : (
+                <span>
+                  Self-registration creates a <strong>Patient Portal</strong> account only.
+                  Admin &amp; Doctor accounts are created by an Administrator.
+                </span>
+              )}
             </div>
-
-            {activeProfile && (
-              <div className="hl-active-user-caption">
-                Signing in as <strong>{activeProfile.user.fullName}</strong> •{' '}
-                <span>{activeProfile.user.specialty}</span>
-              </div>
-            )}
 
             {authError && (
               <div className="hl-error-pill">
@@ -276,29 +212,61 @@ export default function LoginPage({ onAuthenticated }) {
               </div>
             )}
 
-            <form onSubmit={handleFormLogin} className="hl-form">
+            <form onSubmit={handleSubmit} className="hl-form">
+              {mode === 'register' && (
+                <>
+                  <div className="hl-float-field with-icon">
+                    <label htmlFor="hl-full-name">Full Name</label>
+                    <User size={15} className="hl-field-prefix" />
+                    <input
+                      id="hl-full-name"
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Your full name"
+                      required
+                    />
+                  </div>
+                  <div className="hl-float-field with-icon">
+                    <label htmlFor="hl-phone">Phone (Optional)</label>
+                    <Phone size={15} className="hl-field-prefix" />
+                    <input
+                      id="hl-phone"
+                      type="tel"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="+91 98765 43210"
+                    />
+                  </div>
+                </>
+              )}
+
               <div className="hl-float-field with-icon">
-                <label htmlFor="hl-staff-email">Staff Email</label>
+                <label htmlFor="hl-staff-email">Email Address</label>
                 <Mail size={15} className="hl-field-prefix" />
                 <input
                   id="hl-staff-email"
                   type="email"
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="admin@risklens.health"
+                  placeholder="name@example.com"
+                  autoComplete="email"
                   required
                 />
               </div>
 
               <div className="hl-float-field with-icon">
-                <label htmlFor="hl-staff-pass">Access Key</label>
+                <label htmlFor="hl-staff-pass">Password</label>
                 <Lock size={15} className="hl-field-prefix" />
                 <input
                   id="hl-staff-pass"
                   type={showPass ? 'text' : 'password'}
                   value={passInput}
                   onChange={(e) => setPassInput(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter your password'}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  minLength={mode === 'register' ? 6 : undefined}
+                  required
                 />
                 <button
                   type="button"
@@ -310,44 +278,22 @@ export default function LoginPage({ onAuthenticated }) {
                 </button>
               </div>
 
-              <div className="hl-form-meta">
-                <label className="hl-remember">
-                  <input
-                    type="checkbox"
-                    checked={rememberMe}
-                    onChange={(e) => setRememberMe(e.target.checked)}
-                  />
-                  <span>Remember me</span>
-                </label>
-
-                <button
-                  type="button"
-                  className="hl-text-link"
-                  onClick={() => setShowRoleGuide((v) => !v)}
-                >
-                  {showRoleGuide ? 'Hide Role Pages' : 'Role Access Guide'}
-                </button>
-              </div>
-
               <button type="submit" className="hl-submit-btn shimmer" disabled={busy}>
-                <span>{busy ? 'Signing in...' : `Login as ${activeProfile?.short || selectedRole}`}</span>
+                <span>
+                  {busy
+                    ? mode === 'register'
+                      ? 'Creating Account...'
+                      : 'Signing in...'
+                    : mode === 'register'
+                    ? 'Create Patient Account'
+                    : 'Sign In'}
+                </span>
                 <ArrowRight size={16} />
               </button>
             </form>
 
-            {showRoleGuide && (
-              <div className="hl-role-popover">
-                {ROLE_ORDER.map(({ role, short }) => (
-                  <div key={role} className="hl-role-pop-row">
-                    <span className={`rbac-role-badge role-${role}`}>{short}</span>
-                    <span>{(ROLE_ALLOWED_TABS[role] || []).length} dedicated pages</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
             <div className="hl-google-divider">
-              <span>or continue with Google ({activeProfile?.short || selectedRole})</span>
+              <span>or continue with Google (Patient Portal)</span>
             </div>
 
             <div className="hl-google-btn-holder">
@@ -363,8 +309,38 @@ export default function LoginPage({ onAuthenticated }) {
               )}
             </div>
 
+            {/* Clean Mode Switcher: Sign In vs Patient Register (NO role picker!) */}
+            <div className="hl-seg-bar" role="tablist" aria-label="Authentication Mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                className={`hl-seg-btn ${mode === 'login' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('login');
+                  setAuthError('');
+                }}
+              >
+                <LogIn size={14} />
+                <span>Sign In</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                className={`hl-seg-btn ${mode === 'register' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('register');
+                  setAuthError('');
+                }}
+              >
+                <UserPlus size={14} />
+                <span>Patient Sign Up</span>
+              </button>
+            </div>
+
             <div className="hl-dev-credit">
-              Powered by <strong>RiskLens</strong> • LightGBM + NVIDIA NIM
+              Powered by <strong>RiskLens</strong> • Admin-Controlled RBAC
             </div>
           </div>
         </section>
@@ -419,7 +395,7 @@ export default function LoginPage({ onAuthenticated }) {
 
           <div className="hl-right-pill">
             <Sparkles size={13} color="#0097a7" />
-            <span>Role-Separated Clinical Workspace • Google SSO Ready</span>
+            <span>Admin • Doctor • Patient — Verified Access Control</span>
           </div>
         </section>
 

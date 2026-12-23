@@ -2,6 +2,7 @@ package com.risklens;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.risklens.dto.MlPredictResponse;
+import com.risklens.dto.PatientPriorityItemDto;
 import com.risklens.dto.RisingRiskAlertDto;
 import com.risklens.dto.RiskTrendResponse;
 import com.risklens.model.PatientAssessment;
@@ -79,6 +80,44 @@ class RiskAssessmentServiceTrendTest {
         assertEquals("RL-2002", alerts.get(0).patientCode());
         assertEquals(37.0, alerts.get(0).deltaPoints());
         assertTrue(alerts.get(0).suddenSpike());
+    }
+
+    @Test
+    void tieBreaksIdenticalRiskScoresByClinicalAcuity() throws Exception {
+        // Patient B: Predicted score 74.0, zero inpatient stays, mild chronic burden, stable
+        PatientAssessment patientB = assessment(10L, "RL-B", "Stable Chronic", 74.0, "HIGH", "2026-12-07T10:00:00Z", 0.3, 0.2);
+        patientB.setPreviousInpatients(0);
+        patientB.setConditionCount(2);
+        patientB.setMedicationCount(3);
+        patientB.setDaysSinceLastVisit(120);
+        patientB.setAge(55.0);
+
+        // Patient A: Exact same 74.0 score, BUT 3 inpatient stays, 8 conditions, 14 meds, 5 days post-discharge, +24 surge
+        PatientAssessment patientA_prev = assessment(11L, "RL-A", "Acute Surge Patient", 50.0, "MODERATE", "2026-11-20T10:00:00Z", 0.2, 0.1);
+        PatientAssessment patientA_curr = assessment(12L, "RL-A", "Acute Surge Patient", 74.0, "HIGH", "2026-12-07T10:00:00Z", 0.6, 0.3);
+        patientA_curr.setPreviousInpatients(3);
+        patientA_curr.setConditionCount(8);
+        patientA_curr.setMedicationCount(14);
+        patientA_curr.setDaysSinceLastVisit(5);
+        patientA_curr.setAge(73.0);
+
+        when(repository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(patientB, patientA_prev, patientA_curr));
+
+        List<PatientPriorityItemDto> queue = service.getPrioritizedPatientQueue("tie_break");
+        assertEquals(2, queue.size());
+
+        // Patient A must be ranked #1 ahead of Patient B despite identical 74.0 predicted score
+        PatientPriorityItemDto first = queue.get(0);
+        PatientPriorityItemDto second = queue.get(1);
+        assertEquals("RL-A", first.patientCode());
+        assertEquals(1, first.priorityRank());
+        assertEquals("IMMEDIATE", first.urgencyTier());
+        assertTrue(first.hasSameScoreTie());
+        assertEquals(2, first.tieGroupSize());
+        assertTrue(first.clinicalAcuityScore() > second.clinicalAcuityScore());
+        assertTrue(first.tieBreakerReason().contains("See FIRST"));
+        assertEquals("RL-B", second.patientCode());
+        assertEquals(2, second.priorityRank());
     }
 
     private PatientAssessment assessment(

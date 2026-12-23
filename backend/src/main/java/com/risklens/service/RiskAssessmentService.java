@@ -3,12 +3,16 @@ package com.risklens.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.risklens.dto.*;
+import com.risklens.model.CareTeamAssignment;
 import com.risklens.model.PatientAssessment;
 import com.risklens.model.PatientCareNote;
 import com.risklens.model.PatientDocument;
+import com.risklens.model.RiskAlert;
+import com.risklens.repository.CareTeamAssignmentRepository;
 import com.risklens.repository.PatientAssessmentRepository;
 import com.risklens.repository.PatientCareNoteRepository;
 import com.risklens.repository.PatientDocumentRepository;
+import com.risklens.repository.RiskAlertRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
@@ -31,6 +35,12 @@ public class RiskAssessmentService {
 
     @Autowired(required = false)
     private AlertsCareTeamService alertsCareTeamService;
+
+    @Autowired(required = false)
+    private RiskAlertRepository riskAlertRepository;
+
+    @Autowired(required = false)
+    private CareTeamAssignmentRepository careTeamAssignmentRepository;
 
     public RiskAssessmentService(
             PatientAssessmentRepository repository,
@@ -332,6 +342,304 @@ public class RiskAssessmentService {
         return alerts;
     }
 
+    /**
+     * Intelligent Clinical Patient Prioritization Engine:
+     * Orders patients for Physician triage so patients with identical predicted LightGBM
+     * risk scores are decisively ranked by acute clinical acuity (inpatient hospitalizations,
+     * post-discharge transition window, active conditions, polypharmacy, risk velocity, age,
+     * active alerts, and open care tasks).
+     */
+    public List<PatientPriorityItemDto> getPrioritizedPatientQueue(String mode) {
+        List<PatientAssessment> allAsc = repository.findAllByOrderByCreatedAtAsc();
+        Map<String, List<PatientAssessment>> byPatient = new LinkedHashMap<>();
+        for (PatientAssessment item : allAsc) {
+            String key = item.getPatientCode() != null && !item.getPatientCode().isBlank()
+                    ? item.getPatientCode().trim().toUpperCase()
+                    : item.getPatientName().trim().toLowerCase();
+            byPatient.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
+        }
+
+        Map<String, Long> activeAlertsByCode = new HashMap<>();
+        if (riskAlertRepository != null) {
+            for (RiskAlert alert : riskAlertRepository.findAllByOrderByTriggeredAtDesc()) {
+                if (!"RESOLVED".equalsIgnoreCase(alert.getStatus()) && alert.getPatientCode() != null) {
+                    activeAlertsByCode.merge(alert.getPatientCode().trim().toUpperCase(), 1L, Long::sum);
+                }
+            }
+        }
+
+        Set<String> assignedCodes = new HashSet<>();
+        if (careTeamAssignmentRepository != null) {
+            for (CareTeamAssignment asgn : careTeamAssignmentRepository.findAllByOrderByUpdatedAtDesc()) {
+                if (asgn.getPatientCode() != null) {
+                    assignedCodes.add(asgn.getPatientCode().trim().toUpperCase());
+                }
+            }
+        }
+
+        List<PatientPriorityItemDto> items = new ArrayList<>();
+        Map<Long, List<PatientPriorityItemDto>> tieGroups = new HashMap<>();
+
+        for (List<PatientAssessment> history : byPatient.values()) {
+            PatientAssessment latest = history.get(history.size() - 1);
+            PatientAssessment prev = history.size() >= 2 ? history.get(history.size() - 2) : null;
+            double delta = prev != null ? round2(latest.getRiskScore() - prev.getRiskScore()) : 0.0;
+            String code = latest.getPatientCode() != null ? latest.getPatientCode().trim().toUpperCase() : "";
+
+            int openNotes = 0;
+            if (careNoteRepository != null && !code.isBlank()) {
+                try {
+                    openNotes = (int) careNoteRepository
+                            .findByPatientCodeIgnoreCaseOrderByCreatedAtDesc(code)
+                            .stream()
+                            .filter(n -> !"COMPLETED".equalsIgnoreCase(n.getStatus()))
+                            .count();
+                } catch (Exception ignored) {
+                    openNotes = 0;
+                }
+            }
+
+            int activeAlerts = activeAlertsByCode.getOrDefault(code, 0L).intValue();
+            boolean teamAssigned = assignedCodes.contains(code);
+
+            PatientPriorityItemDto scored = buildPriorityItem(
+                    latest, delta, activeAlerts, openNotes, teamAssigned
+            );
+            items.add(scored);
+            long scoreBucket = Math.round(scored.riskScore() * 10.0);
+            tieGroups.computeIfAbsent(scoreBucket, k -> new ArrayList<>()).add(scored);
+        }
+
+        boolean acuityWeighted = "acuity_weighted".equalsIgnoreCase(mode);
+        Comparator<PatientPriorityItemDto> cmp = acuityWeighted
+                ? Comparator.comparingDouble(PatientPriorityItemDto::compositePriorityScore).reversed()
+                        .thenComparing(Comparator.comparingDouble(PatientPriorityItemDto::clinicalAcuityScore).reversed())
+                        .thenComparing(Comparator.comparingDouble(PatientPriorityItemDto::riskScore).reversed())
+                : Comparator.comparingLong((PatientPriorityItemDto it) -> Math.round(it.riskScore() * 10.0)).reversed()
+                        .thenComparing(Comparator.comparingDouble(PatientPriorityItemDto::clinicalAcuityScore).reversed())
+                        .thenComparing(Comparator.comparingInt(PatientPriorityItemDto::previousInpatients).reversed())
+                        .thenComparing(Comparator.comparingDouble(PatientPriorityItemDto::latestDelta).reversed())
+                        .thenComparing(Comparator.comparingInt(PatientPriorityItemDto::conditionCount).reversed())
+                        .thenComparing(Comparator.comparingInt(PatientPriorityItemDto::medicationCount).reversed())
+                        .thenComparing(Comparator.comparingDouble(PatientPriorityItemDto::age).reversed());
+
+        items.sort(cmp);
+
+        List<PatientPriorityItemDto> ranked = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            PatientPriorityItemDto it = items.get(i);
+            long bucket = Math.round(it.riskScore() * 10.0);
+            List<PatientPriorityItemDto> group = tieGroups.getOrDefault(bucket, List.of(it));
+            int groupSize = group.size();
+            boolean tied = groupSize > 1;
+            String reason = buildTieBreakerExplanation(it, group, i, ranked.size() + 1);
+            ranked.add(new PatientPriorityItemDto(
+                    i + 1,
+                    it.patientCode(),
+                    it.patientName(),
+                    it.latestAssessmentId(),
+                    it.age(),
+                    it.gender(),
+                    it.riskScore(),
+                    it.riskLevel(),
+                    it.clinicalAcuityScore(),
+                    it.compositePriorityScore(),
+                    it.urgencyTier(),
+                    it.previousVisits(),
+                    it.previousInpatients(),
+                    it.conditionCount(),
+                    it.medicationCount(),
+                    it.daysSinceLastVisit(),
+                    it.latestDelta(),
+                    it.activeAlertsCount(),
+                    it.openCareNotesCount(),
+                    it.careTeamAssigned(),
+                    tied,
+                    groupSize,
+                    it.acuityFactors(),
+                    reason,
+                    it.latestAssessedAt()
+            ));
+        }
+        return ranked;
+    }
+
+    private PatientPriorityItemDto buildPriorityItem(
+            PatientAssessment latest,
+            double delta,
+            int activeAlerts,
+            int openNotes,
+            boolean teamAssigned
+    ) {
+        double score = round2(latest.getRiskScore());
+        int inpatients = latest.getPreviousInpatients();
+        int visits = latest.getPreviousVisits();
+        int conditions = latest.getConditionCount();
+        int meds = latest.getMedicationCount();
+        int days = latest.getDaysSinceLastVisit();
+        double age = latest.getAge();
+
+        double acuity = 0.0;
+        List<String> factors = new ArrayList<>();
+
+        if (inpatients > 0) {
+            double pts = Math.min(30.0, inpatients * 10.0);
+            acuity += pts;
+            factors.add(inpatients + " inpatient stay" + (inpatients > 1 ? "s" : "") + " (+" + Math.round(pts) + ")");
+        }
+        if (inpatients >= 1 && days <= 14) {
+            acuity += 12.0;
+            factors.add("Post-discharge acute window (" + days + "d gap, +12)");
+        } else if (days >= 90 && conditions >= 3) {
+            acuity += 8.0;
+            factors.add("Long follow-up gap (" + days + "d, +8)");
+        }
+        if (conditions > 0) {
+            double pts = Math.min(18.0, conditions * 2.0);
+            acuity += pts;
+            if (conditions >= 3) {
+                factors.add(conditions + " active conditions (+" + Math.round(pts) + ")");
+            }
+        }
+        if (meds > 0) {
+            double pts = Math.min(16.0, meds >= 10 ? 10.0 + (meds - 10) * 0.8 : meds * 1.0);
+            acuity += pts;
+            if (meds >= 5) {
+                factors.add(meds + " medications" + (meds >= 10 ? " [Polypharmacy]" : "") + " (+" + Math.round(pts) + ")");
+            }
+        }
+        if (delta > 0.0) {
+            double pts = Math.min(14.0, delta * 0.65);
+            acuity += pts;
+            factors.add("Rising trajectory +" + String.format(Locale.US, "%.1f", delta) + " pts (+" + Math.round(pts) + ")");
+        } else if (delta <= -5.0) {
+            acuity -= 4.0;
+            factors.add("Improving trajectory " + String.format(Locale.US, "%.1f", delta) + " pts (-4)");
+        }
+        if (age >= 65.0) {
+            double pts = Math.min(8.0, (age - 60.0) * 0.35);
+            acuity += pts;
+            factors.add("Senior age " + Math.round(age) + "y (+" + Math.round(pts) + ")");
+        }
+        if (visits >= 8) {
+            double pts = Math.min(6.0, (visits - 6) * 0.6);
+            acuity += pts;
+            factors.add("High utilization (" + visits + " visits)");
+        }
+        if (activeAlerts > 0) {
+            acuity += Math.min(6.0, activeAlerts * 3.0);
+            factors.add(activeAlerts + " active alert" + (activeAlerts > 1 ? "s" : ""));
+        }
+        if (openNotes > 0) {
+            acuity += Math.min(6.0, openNotes * 2.0);
+        }
+        if (!teamAssigned && score >= 65.0) {
+            acuity += 4.0;
+            factors.add("No care team assigned (+4)");
+        }
+
+        acuity = Math.max(0.0, Math.min(100.0, round2(acuity)));
+        double composite = round2(score * 0.65 + acuity * 0.35);
+
+        String urgencyTier;
+        if ((score >= 65.0 && acuity >= 45.0) || (inpatients >= 2 && days <= 14) || delta >= 15.0) {
+            urgencyTier = "IMMEDIATE";
+        } else if (score >= 65.0 || (score >= 35.0 && acuity >= 45.0)) {
+            urgencyTier = "URGENT";
+        } else if (score >= 35.0) {
+            urgencyTier = "ELEVATED";
+        } else {
+            urgencyTier = "ROUTINE";
+        }
+
+        if (factors.isEmpty()) {
+            factors.add("Stable baseline clinical profile");
+        }
+
+        return new PatientPriorityItemDto(
+                0,
+                latest.getPatientCode(),
+                latest.getPatientName(),
+                latest.getId(),
+                age,
+                latest.getGender(),
+                score,
+                latest.getRiskLevel(),
+                acuity,
+                composite,
+                urgencyTier,
+                visits,
+                inpatients,
+                conditions,
+                meds,
+                days,
+                delta,
+                activeAlerts,
+                openNotes,
+                teamAssigned,
+                false,
+                1,
+                factors.stream().limit(4).toList(),
+                "",
+                latest.getCreatedAt()
+        );
+    }
+
+    private String buildTieBreakerExplanation(
+            PatientPriorityItemDto item,
+            List<PatientPriorityItemDto> tieGroup,
+            int overallIdx,
+            int rank
+    ) {
+        if (tieGroup.size() <= 1) {
+            return "Clinical Acuity " + String.format(Locale.US, "%.1f", item.clinicalAcuityScore())
+                    + "/100 (" + String.join(", ", item.acuityFactors()) + ").";
+        }
+        List<PatientPriorityItemDto> sortedGroup = new ArrayList<>(tieGroup);
+        sortedGroup.sort(Comparator.comparingDouble(PatientPriorityItemDto::clinicalAcuityScore).reversed()
+                .thenComparing(Comparator.comparingInt(PatientPriorityItemDto::previousInpatients).reversed()));
+        int posInTie = 1;
+        for (int i = 0; i < sortedGroup.size(); i++) {
+            if (sortedGroup.get(i).patientCode().equals(item.patientCode())) {
+                posInTie = i + 1;
+                break;
+            }
+        }
+        if (posInTie == 1) {
+            PatientPriorityItemDto peer = sortedGroup.get(1);
+            List<String> advantages = new ArrayList<>();
+            if (item.previousInpatients() > peer.previousInpatients()) {
+                advantages.add(item.previousInpatients() + " vs " + peer.previousInpatients() + " inpatient stays");
+            }
+            if (item.conditionCount() > peer.conditionCount()) {
+                advantages.add(item.conditionCount() + " vs " + peer.conditionCount() + " conditions");
+            }
+            if (item.medicationCount() > peer.medicationCount()) {
+                advantages.add(item.medicationCount() + " vs " + peer.medicationCount() + " meds");
+            }
+            if (item.latestDelta() > peer.latestDelta() + 1.0) {
+                advantages.add("+" + String.format(Locale.US, "%.1f", item.latestDelta()) + " pt trajectory surge");
+            }
+            if (item.daysSinceLastVisit() < peer.daysSinceLastVisit() && item.previousInpatients() >= 1) {
+                advantages.add("more recent post-discharge window (" + item.daysSinceLastVisit() + "d)");
+            }
+            String detail = advantages.isEmpty()
+                    ? String.join(", ", item.acuityFactors())
+                    : String.join(", ", advantages);
+            return "Score Tie (" + String.format(Locale.US, "%.1f", item.riskScore())
+                    + ") across " + tieGroup.size() + " patients — See FIRST (#" + rank
+                    + "): Clinical Acuity " + String.format(Locale.US, "%.1f", item.clinicalAcuityScore())
+                    + " vs " + String.format(Locale.US, "%.1f", peer.clinicalAcuityScore())
+                    + " (" + detail + ").";
+        }
+        PatientPriorityItemDto leader = sortedGroup.get(0);
+        return "Score Tie (" + String.format(Locale.US, "%.1f", item.riskScore())
+                + ") — Ranked #" + posInTie + " in tie group (Acuity "
+                + String.format(Locale.US, "%.1f", item.clinicalAcuityScore())
+                + " vs leader " + leader.patientName() + " at "
+                + String.format(Locale.US, "%.1f", leader.clinicalAcuityScore()) + ").";
+    }
+
     private RiskTrendResponse buildTrendResponse(List<PatientAssessment> records) {
         List<RiskTrendResponse.TrendPointDto> timeline = new ArrayList<>();
         boolean anySudden = false;
@@ -556,6 +864,51 @@ public class RiskAssessmentService {
         if (alertsCareTeamService != null) {
             alertsCareTeamService.evaluateAllPatientsInternal();
         }
+        return toResponse(saved);
+    }
+
+    public AssessmentResponse regenerateAiRecommendations(Long assessmentId) {
+        PatientAssessment entity = repository.findById(assessmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assessment not found: " + assessmentId));
+
+        MlPredictRequest mlRequest = new MlPredictRequest(
+                entity.getAge(),
+                entity.getPreviousVisits(),
+                entity.getPreviousInpatients(),
+                entity.getConditionCount(),
+                entity.getMedicationCount(),
+                entity.getDaysSinceLastVisit(),
+                entity.getGender()
+        );
+        MlPredictResponse mlResponse;
+        try {
+            mlResponse = mlRestClient.post()
+                    .uri("/predict")
+                    .body(mlRequest)
+                    .retrieve()
+                    .body(MlPredictResponse.class);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI ML/AI recommendation service is unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+        if (mlResponse == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Empty response from ML service");
+        }
+        entity.setRiskScore(mlResponse.riskScore());
+        entity.setRiskProbability(mlResponse.riskProbability());
+        entity.setPredictedClass(mlResponse.predictedClass());
+        entity.setRiskLevel(mlResponse.riskLevel());
+        entity.setModelName(mlResponse.modelName());
+        entity.setRiskDriversJson(toJson(mlResponse.riskDrivers() != null ? mlResponse.riskDrivers() : Collections.emptyList()));
+        entity.setRecommendationsJson(toJson(mlResponse.recommendations() != null ? mlResponse.recommendations() : Collections.emptyList()));
+        entity.setStructuredRecommendationsJson(toJson(
+                mlResponse.structuredRecommendations() != null ? mlResponse.structuredRecommendations() : Collections.emptyList()
+        ));
+
+        PatientAssessment saved = repository.save(entity);
         return toResponse(saved);
     }
 
@@ -1068,6 +1421,111 @@ public class RiskAssessmentService {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "FastAPI AI Trajectory Forecaster unavailable: " + ex.getMessage(),
+                    ex
+            );
+        }
+    }
+
+    public Map<String, Object> rescoreAllAssessments() {
+        List<PatientAssessment> all = repository.findAll();
+        int updated = 0;
+        List<Map<String, Object>> changes = new ArrayList<>();
+        String activeModelName = null;
+
+        for (PatientAssessment entity : all) {
+            String normalizedGender = entity.getGender() != null && entity.getGender().toUpperCase().startsWith("F") ? "F" : "M";
+            MlPredictRequest mlRequest = new MlPredictRequest(
+                    entity.getAge(),
+                    entity.getPreviousVisits(),
+                    entity.getPreviousInpatients(),
+                    entity.getConditionCount(),
+                    entity.getMedicationCount(),
+                    entity.getDaysSinceLastVisit(),
+                    normalizedGender
+            );
+
+            MlPredictResponse mlResponse;
+            try {
+                mlResponse = mlRestClient.post()
+                        .uri("/predict")
+                        .body(mlRequest)
+                        .retrieve()
+                        .body(MlPredictResponse.class);
+            } catch (Exception ex) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "FastAPI ML inference service is unavailable during rescore: " + ex.getMessage(),
+                        ex
+                );
+            }
+            if (mlResponse == null) {
+                continue;
+            }
+            activeModelName = mlResponse.modelName();
+            double previousScore = entity.getRiskScore() != null ? entity.getRiskScore() : 0.0;
+            String previousModel = entity.getModelName();
+
+            entity.setRiskScore(mlResponse.riskScore());
+            entity.setRiskProbability(mlResponse.riskProbability());
+            entity.setPredictedClass(mlResponse.predictedClass());
+            entity.setRiskLevel(mlResponse.riskLevel());
+            entity.setModelName(mlResponse.modelName());
+            entity.setRiskDriversJson(toJson(mlResponse.riskDrivers()));
+            entity.setRecommendationsJson(toJson(mlResponse.recommendations()));
+            repository.save(entity);
+            updated++;
+
+            if (Math.abs(previousScore - mlResponse.riskScore()) >= 0.05
+                    || !Objects.equals(previousModel, mlResponse.modelName())) {
+                Map<String, Object> diff = new LinkedHashMap<>();
+                diff.put("id", entity.getId());
+                diff.put("patientName", entity.getPatientName());
+                diff.put("patientCode", entity.getPatientCode());
+                diff.put("previousScore", Math.round(previousScore * 100.0) / 100.0);
+                diff.put("updatedScore", mlResponse.riskScore());
+                diff.put("delta", Math.round((mlResponse.riskScore() - previousScore) * 100.0) / 100.0);
+                diff.put("previousModel", previousModel);
+                diff.put("updatedModel", mlResponse.modelName());
+                changes.add(diff);
+            }
+        }
+
+        if (alertsCareTeamService != null) {
+            alertsCareTeamService.evaluateAllPatientsInternal();
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("rescoredCount", updated);
+        result.put("changedCount", changes.size());
+        result.put("activeModel", activeModelName != null ? activeModelName : "LightGBM v3.0-monotonic");
+        result.put("changes", changes);
+        return result;
+    }
+
+    public Map<String, Object> verifyConsistency(AssessmentRequest request) {
+        String normalizedGender = request.gender().toUpperCase().startsWith("F") ? "F" : "M";
+        MlPredictRequest mlRequest = new MlPredictRequest(
+                request.age(),
+                request.previousVisits(),
+                request.previousInpatients(),
+                request.conditionCount(),
+                request.medicationCount(),
+                request.daysSinceLastVisit(),
+                normalizedGender
+        );
+        try {
+            Map<String, Object> resp = mlRestClient.post()
+                    .uri("/verify-consistency")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(mlRequest)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return resp != null ? resp : Collections.emptyMap();
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "FastAPI consistency check unavailable: " + ex.getMessage(),
                     ex
             );
         }

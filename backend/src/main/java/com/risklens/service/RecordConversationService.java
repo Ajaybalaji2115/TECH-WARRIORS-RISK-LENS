@@ -7,6 +7,7 @@ import com.risklens.dto.ConversationHistoryItemDto;
 import com.risklens.dto.MlPredictResponse;
 import com.risklens.dto.RecordChatRequest;
 import com.risklens.model.CareTeamAssignment;
+import com.risklens.model.CareUser;
 import com.risklens.model.ConversationQuery;
 import com.risklens.model.PatientAssessment;
 import com.risklens.model.PatientCareNote;
@@ -57,10 +58,123 @@ public class RecordConversationService {
         this.objectMapper = objectMapper;
     }
 
-    public Map<String, Object> askQuestion(RecordChatRequest request) {
-        List<Map<String, Object>> patientContexts = buildPatientCohortContext();
+    private static final List<String> PATIENT_CROSS_PATIENT_KEYWORDS = List.of(
+            "all high risk", "all high-risk", "high risk patient", "high-risk patient",
+            "other patient", "all patient", "every patient", "list patient",
+            "which patient", "whose risk", "show patient", "show all patient",
+            "compare patient", "patients whose", "patients with", "cohort",
+            "everyone", "all users", "pending follow-ups", "other people"
+    );
 
-        List<ConversationQuery> recent = conversationRepository.findTop30ByOrderByCreatedAtDesc();
+    public List<Map<String, Object>> getAuthorizedPatients(CareUser actor) {
+        List<Map<String, Object>> scoped = buildPatientCohortContext(resolveAllowedPatientCodes(actor));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> ctx : scoped) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("patientCode", ctx.get("patientCode"));
+            item.put("patientName", ctx.get("patientName"));
+            item.put("latestScore", ctx.get("latestScore"));
+            item.put("latestLevel", ctx.get("latestLevel"));
+            out.add(item);
+        }
+        return out;
+    }
+
+    public Map<String, Object> askQuestion(RecordChatRequest request, CareUser actor) {
+        String role = actor != null && actor.getRole() != null
+                ? actor.getRole().trim().toUpperCase(Locale.ROOT)
+                : "PATIENT";
+        String queryRaw = request.query().trim();
+        String queryLow = queryRaw.toLowerCase(Locale.ROOT);
+
+        Set<String> allowedCodes = resolveAllowedPatientCodes(actor);
+        List<Map<String, Object>> allCohort = buildPatientCohortContext(null);
+        List<Map<String, Object>> patientContexts = buildPatientCohortContext(allowedCodes);
+
+        // 1. Strict PATIENT isolation: only their own record, never other patients / cohort lists
+        if ("PATIENT".equals(role)) {
+            String ownCode = actor != null && actor.getPatientCode() != null
+                    ? actor.getPatientCode().trim().toUpperCase(Locale.ROOT)
+                    : "";
+
+            if (PATIENT_CROSS_PATIENT_KEYWORDS.stream().anyMatch(queryLow::contains)) {
+                return buildRestrictedChatReply(
+                        "For privacy and security, I can only share information about your own health record. I cannot list other patients or show high-risk patient cohorts.",
+                        "RBAC_PATIENT_SCOPE",
+                        ownCode,
+                        actor != null ? actor.getFullName() : "Patient"
+                );
+            }
+
+            // Block mentioning another patient's code or full name
+            for (Map<String, Object> p : allCohort) {
+                String pCode = String.valueOf(p.getOrDefault("patientCode", "")).trim().toUpperCase(Locale.ROOT);
+                String pName = String.valueOf(p.getOrDefault("patientName", "")).trim().toLowerCase(Locale.ROOT);
+                if (!pCode.isEmpty() && !pCode.equals(ownCode)) {
+                    boolean mentionsCode = queryLow.contains(pCode.toLowerCase(Locale.ROOT));
+                    boolean mentionsName = pName.length() >= 4 && queryLow.contains(pName);
+                    if (mentionsCode || mentionsName) {
+                        return buildRestrictedChatReply(
+                                "For privacy and security, you can only ask questions about your own patient record (" + (ownCode.isEmpty() ? "your profile" : ownCode) + ").",
+                                "RBAC_PATIENT_SCOPE",
+                                ownCode,
+                                actor != null ? actor.getFullName() : "Patient"
+                        );
+                    }
+                }
+            }
+
+            if (patientContexts.isEmpty()) {
+                return buildRestrictedChatReply(
+                        "No clinical risk assessment is recorded for your account yet (" + (ownCode.isEmpty() ? "no patient code" : ownCode) + "). Once your Doctor completes an assessment, you will be able to ask questions about your own record here.",
+                        "RBAC_PATIENT_SCOPE",
+                        ownCode,
+                        actor != null ? actor.getFullName() : "Patient"
+                );
+            }
+        }
+
+        // 2. Strict DOCTOR isolation: only patients assigned to this specific doctor
+        if ("DOCTOR".equals(role)) {
+            if (patientContexts.isEmpty()) {
+                return buildRestrictedChatReply(
+                        "You currently have no patients assigned to you. Once a patient is assigned to " + (actor != null ? actor.getFullName() : "you") + ", you will be able to view and query only your assigned patients here.",
+                        "RBAC_DOCTOR_SCOPE",
+                        null,
+                        null
+                );
+            }
+
+            // If doctor explicitly names a patient NOT assigned to them, refuse!
+            for (Map<String, Object> p : allCohort) {
+                String pCode = String.valueOf(p.getOrDefault("patientCode", "")).trim().toUpperCase(Locale.ROOT);
+                String pName = String.valueOf(p.getOrDefault("patientName", "")).trim().toLowerCase(Locale.ROOT);
+                if (allowedCodes != null && !allowedCodes.contains(pCode)) {
+                    boolean mentionsCode = !pCode.isEmpty() && queryLow.contains(pCode.toLowerCase(Locale.ROOT));
+                    boolean mentionsName = pName.length() >= 4 && queryLow.contains(pName);
+                    if (mentionsCode || mentionsName) {
+                        return buildRestrictedChatReply(
+                                "Access denied: That patient is not assigned to you. As a Doctor, you can only query records for your own assigned patients.",
+                                "RBAC_DOCTOR_SCOPE",
+                                null,
+                                null
+                        );
+                    }
+                }
+            }
+        }
+
+        // Clamp active_patient_code to authorized scope
+        String effectiveActiveCode = request.activePatientCode();
+        if ("PATIENT".equals(role)) {
+            effectiveActiveCode = actor != null ? actor.getPatientCode() : null;
+        } else if ("DOCTOR".equals(role) && allowedCodes != null) {
+            if (effectiveActiveCode == null || !allowedCodes.contains(effectiveActiveCode.trim().toUpperCase(Locale.ROOT))) {
+                effectiveActiveCode = null;
+            }
+        }
+
+        List<ConversationQuery> recent = getScopedRecentEntities(allowedCodes, role);
         List<Map<String, String>> recentHistory = new ArrayList<>();
         int start = Math.min(recent.size(), 4);
         for (int i = start - 1; i >= 0; i--) {
@@ -72,8 +186,8 @@ public class RecordConversationService {
         }
 
         Map<String, Object> mlPayload = new LinkedHashMap<>();
-        mlPayload.put("query", request.query().trim());
-        mlPayload.put("active_patient_code", request.activePatientCode());
+        mlPayload.put("query", queryRaw);
+        mlPayload.put("active_patient_code", effectiveActiveCode);
         mlPayload.put("preferred_language", request.preferredLanguage());
         mlPayload.put("patients", patientContexts);
         mlPayload.put("recent_history", recentHistory);
@@ -98,7 +212,7 @@ public class RecordConversationService {
         }
 
         ConversationQuery saved = new ConversationQuery();
-        saved.setQueryText(request.query().trim());
+        saved.setQueryText(queryRaw);
         saved.setVoiceInput(request.voiceInput());
         saved.setIntent(String.valueOf(mlReply.getOrDefault("intent", "GENERAL")));
         saved.setEngineSource(String.valueOf(mlReply.getOrDefault("engine_source", "RULE_BASED")));
@@ -108,6 +222,9 @@ public class RecordConversationService {
         if (patientObj instanceof Map<?, ?> pMap) {
             saved.setPatientCode(pMap.get("patientCode") != null ? String.valueOf(pMap.get("patientCode")) : null);
             saved.setPatientName(pMap.get("patientName") != null ? String.valueOf(pMap.get("patientName")) : null);
+        } else if ("PATIENT".equals(role) && actor != null) {
+            saved.setPatientCode(actor.getPatientCode());
+            saved.setPatientName(actor.getFullName());
         }
 
         try {
@@ -123,11 +240,78 @@ public class RecordConversationService {
         return result;
     }
 
-    public List<ConversationHistoryItemDto> getHistory() {
-        return conversationRepository.findTop30ByOrderByCreatedAtDesc()
+    public List<ConversationHistoryItemDto> getHistory(CareUser actor) {
+        String role = actor != null && actor.getRole() != null
+                ? actor.getRole().trim().toUpperCase(Locale.ROOT)
+                : "PATIENT";
+        Set<String> allowedCodes = resolveAllowedPatientCodes(actor);
+        return getScopedRecentEntities(allowedCodes, role)
                 .stream()
                 .map(this::toHistoryDto)
                 .toList();
+    }
+
+    private List<ConversationQuery> getScopedRecentEntities(Set<String> allowedCodes, String role) {
+        List<ConversationQuery> all = conversationRepository.findTop30ByOrderByCreatedAtDesc();
+        if ("ADMIN".equals(role) || allowedCodes == null) {
+            return all;
+        }
+        if (allowedCodes.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return all.stream()
+                .filter(cq -> cq.getPatientCode() != null && allowedCodes.contains(cq.getPatientCode().trim().toUpperCase(Locale.ROOT)))
+                .toList();
+    }
+
+    private Set<String> resolveAllowedPatientCodes(CareUser actor) {
+        if (actor == null || actor.getRole() == null) {
+            return Collections.emptySet();
+        }
+        String role = actor.getRole().trim().toUpperCase(Locale.ROOT);
+        if ("ADMIN".equals(role)) {
+            return null; // unrestricted cohort access
+        }
+        if ("PATIENT".equals(role)) {
+            String code = actor.getPatientCode();
+            if (code == null || code.isBlank()) {
+                return Collections.emptySet();
+            }
+            return Set.of(code.trim().toUpperCase(Locale.ROOT));
+        }
+        if ("DOCTOR".equals(role)) {
+            Set<String> assigned = new HashSet<>();
+            for (CareTeamAssignment c : careTeamRepository.findAllByOrderByUpdatedAtDesc()) {
+                if (c.getPatientCode() == null || c.getPatientCode().isBlank()) continue;
+                boolean matchesId = actor.getId() != null && Objects.equals(actor.getId(), c.getDoctorId());
+                boolean matchesName = actor.getFullName() != null
+                        && c.getDoctorName() != null
+                        && actor.getFullName().trim().equalsIgnoreCase(c.getDoctorName().trim());
+                if (matchesId || matchesName) {
+                    assigned.add(c.getPatientCode().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+            return assigned;
+        }
+        return Collections.emptySet();
+    }
+
+    private Map<String, Object> buildRestrictedChatReply(String message, String source, String pCode, String pName) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reply", message);
+        out.put("intent", "ACCESS_RESTRICTED");
+        out.put("engine_source", source);
+        out.put("confidence", 1.0);
+        out.put("highlights", List.of());
+        out.put("recommendations", List.of());
+        out.put("follow_up_suggestions", List.of());
+        if (pCode != null && !pCode.isBlank()) {
+            out.put("patient", Map.of(
+                    "patientCode", pCode,
+                    "patientName", pName != null ? pName : pCode
+            ));
+        }
+        return out;
     }
 
     public void deleteHistoryItem(Long id) {
@@ -141,8 +325,8 @@ public class RecordConversationService {
         conversationRepository.deleteAll();
     }
 
-    public Map<String, Object> generateCohortBriefing() {
-        List<Map<String, Object>> patientContexts = buildPatientCohortContext();
+    public Map<String, Object> generateCohortBriefing(CareUser actor) {
+        List<Map<String, Object>> patientContexts = buildPatientCohortContext(resolveAllowedPatientCodes(actor));
         Map<String, Object> payload = Map.of("patients", patientContexts);
         try {
             Map<String, Object> resp = mlRestClient.post()
@@ -189,13 +373,19 @@ public class RecordConversationService {
         }
     }
 
-    private List<Map<String, Object>> buildPatientCohortContext() {
+    private List<Map<String, Object>> buildPatientCohortContext(Set<String> allowedCodes) {
+        if (allowedCodes != null && allowedCodes.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<PatientAssessment> allAsc = assessmentRepository.findAllByOrderByCreatedAtAsc();
         Map<String, List<PatientAssessment>> grouped = new LinkedHashMap<>();
         for (PatientAssessment pa : allAsc) {
             String key = (pa.getPatientCode() != null && !pa.getPatientCode().isBlank())
                     ? pa.getPatientCode().toUpperCase()
                     : pa.getPatientName().toUpperCase();
+            if (allowedCodes != null && !allowedCodes.contains(key)) {
+                continue;
+            }
             grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(pa);
         }
 

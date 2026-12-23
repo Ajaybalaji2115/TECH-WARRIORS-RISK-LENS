@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -6,52 +6,39 @@ import {
   CheckCircle2,
   Clock,
   Mail,
-  MessageSquare,
   Phone,
   Search,
-  Sparkles,
   Stethoscope,
   UserCheck,
-  Users,
   X,
   XCircle,
 } from 'lucide-react';
 import {
   fetchScopedSelectionRequests,
   fetchSelectionProfessionals,
-  fetchSmsGatewayStatus,
-  markNotificationRead,
-  sendTestPhoneSms,
   submitPatientSelection,
 } from '../api/risklensApi';
 
-function ProfessionalAvatar({ name, role }) {
-  const initials = (name || 'PR')
+function DoctorAvatar({ name }) {
+  const initials = (name || 'DR')
     .replace(/^Dr\.\s*/i, '')
-    .replace(/^Nurse\s*/i, '')
     .split(/\s+/)
     .slice(0, 2)
     .map((s) => s[0]?.toUpperCase() || '')
     .join('');
-  const tone =
-    role === 'DOCTOR'
-      ? 'linear-gradient(135deg, #2563eb, #1e40af)'
-      : 'linear-gradient(135deg, #0d9488, #0f766e)';
   return (
-    <div className="psel-avatar" style={{ background: tone }}>
-      {initials || 'MD'}
+    <div
+      className="psel-avatar"
+      style={{ background: 'linear-gradient(135deg, #2563eb, #1e40af)' }}
+    >
+      {initials || 'DR'}
     </div>
   );
 }
 
 function StatusBadge({ status }) {
   const up = String(status || 'PENDING').toUpperCase();
-  const cls =
-    up === 'ACCEPTED'
-      ? 'LOW'
-      : up === 'REJECTED'
-      ? 'HIGH'
-      : 'MODERATE';
+  const cls = up === 'ACCEPTED' ? 'LOW' : up === 'REJECTED' ? 'HIGH' : 'MODERATE';
   return (
     <span className={`risk-badge ${cls}`}>
       {up === 'ACCEPTED' && <CheckCircle2 size={11} style={{ marginRight: '0.2rem', verticalAlign: 'text-bottom' }} />}
@@ -91,14 +78,14 @@ export default function PatientSelectionPortal({
   onNavigateTab,
   onRequestsChanged,
 }) {
-  const [nurses, setNurses] = useState([]);
-  const [doctors, setDoctors] = useState([]);
+  const [availableDoctors, setAvailableDoctors] = useState([]);
+  const [allDoctors, setAllDoctors] = useState([]);
+  const [maxPatients, setMaxPatients] = useState(15);
   const [requests, setRequests] = useState([]);
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [notifications, setNotifications] = useState([]);
-  const [patientCode, setPatientCode] = useState(activeActor?.patientCode || 'RL-1042');
+  const [patientCode, setPatientCode] = useState(activeActor?.patientCode || '');
 
-  const [selectedNurse, setSelectedNurse] = useState(null);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [requestNote, setRequestNote] = useState('');
@@ -110,28 +97,24 @@ export default function PatientSelectionPortal({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [smsStatus, setSmsStatus] = useState(null);
-  const [testSmsPhone, setTestSmsPhone] = useState('');
-  const [sendingTestSms, setSendingTestSms] = useState(false);
 
   async function loadAll() {
     setLoading(true);
     setErr('');
     try {
-      const [pros, dash, sms] = await Promise.all([
+      const [pros, dash] = await Promise.all([
         fetchSelectionProfessionals(),
         fetchScopedSelectionRequests(),
-        fetchSmsGatewayStatus().catch(() => null),
       ]);
-      setNurses(pros.nurseCareManagers || []);
-      setDoctors(pros.doctors || []);
+      setAvailableDoctors(pros.doctors || []);
+      setAllDoctors(pros.allDoctors || pros.doctors || []);
+      setMaxPatients(pros.maxPatientsPerDoctor || 15);
       setRequests(dash.requests || []);
       setSelectedTeam(dash.selectedTeam || null);
       setNotifications(dash.notifications || []);
-      if (sms) setSmsStatus(sms);
       if (dash.patientCode) setPatientCode(dash.patientCode);
     } catch (e) {
-      setErr(e.message || 'Unable to load healthcare professionals.');
+      setErr(e.message || 'Unable to load doctors.');
     } finally {
       setLoading(false);
     }
@@ -141,8 +124,33 @@ export default function PatientSelectionPortal({
     loadAll();
   }, [activeActor?.fullName, activeActor?.patientCode]);
 
+  const activeRequestByDocId = useMemo(() => {
+    const map = {};
+    requests.forEach((r) => {
+      if (r.status === 'PENDING' || r.status === 'ACCEPTED') {
+        map[r.professionalId] = r;
+      }
+    });
+    return map;
+  }, [requests]);
+
+  // Default: hide unavailable/full doctors.
+  // When searching: check ALL doctors so unavailable ones explicitly show "Not Available".
+  const displayedDoctors = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) {
+      return availableDoctors;
+    }
+    return allDoctors.filter(
+      (d) =>
+        (d.fullName || '').toLowerCase().includes(q) ||
+        (d.specialty || '').toLowerCase().includes(q) ||
+        (d.email || '').toLowerCase().includes(q)
+    );
+  }, [searchTerm, availableDoctors, allDoctors]);
+
   async function handleConfirmSubmit() {
-    if (!selectedNurse || !selectedDoctor) return;
+    if (!selectedDoctor) return;
     setSubmitting(true);
     setErr('');
     setSuccessMsg('');
@@ -152,512 +160,292 @@ export default function PatientSelectionPortal({
         patientName: activeActor?.fullName || 'Patient',
         patientEmail: patientEmail || activeActor?.email || '',
         patientPhone,
-        nurseId: selectedNurse.id,
         doctorId: selectedDoctor.id,
         requestNote,
       });
       setConfirmOpen(false);
-      setSuccessMsg(
-        res.message ||
-          'Two independent requests sent! Notifications dispatched via In-App, Email, and SMS.'
-      );
-      setSelectedNurse(null);
       setSelectedDoctor(null);
       setRequestNote('');
+      setSuccessMsg(
+        res?.message ||
+          `Request sent to ${selectedDoctor.fullName}. You will be assigned once the doctor accepts.`
+      );
       await loadAll();
-      onRequestsChanged?.();
+      if (onRequestsChanged) onRequestsChanged();
     } catch (e) {
-      setErr(e.message || 'Unable to submit team selection.');
-      setConfirmOpen(false);
+      setErr(e.message || 'Could not submit doctor request.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleMarkNotifRead(id) {
-    try {
-      await markNotificationRead(id);
-      await loadAll();
-      onRequestsChanged?.();
-    } catch {
-      // ignore
-    }
-  }
-
-  async function handleSendTestSms() {
-    if (!testSmsPhone.trim() || sendingTestSms) return;
-    setSendingTestSms(true);
-    setErr('');
-    setSuccessMsg('');
-    try {
-      const res = await sendTestPhoneSms(
-        testSmsPhone.trim(),
-        `RiskLens SMS Alert: Test notification for ${patientCode}.`
-      );
-      if (res.deliveryStatus === 'DELIVERED') {
-        setSuccessMsg(`Phone SMS delivered to ${res.recipientPhone || testSmsPhone} via TextBee.`);
-      } else {
-        setErr(res.errorDetail || `SMS status: ${res.deliveryStatus}`);
-      }
-      await loadAll();
-      onRequestsChanged?.();
-    } catch (e) {
-      setErr(e.message || 'Failed to send test SMS.');
-    } finally {
-      setSendingTestSms(false);
-    }
-  }
-
-  const filterFn = (u) => {
-    if (!searchTerm.trim()) return true;
-    const q = searchTerm.toLowerCase();
-    return (
-      u.fullName?.toLowerCase().includes(q) ||
-      u.specialty?.toLowerCase().includes(q) ||
-      u.bio?.toLowerCase().includes(q)
-    );
-  };
-
-  const nurseRequest = requests.find(
-    (r) => r.professionalRole === 'NURSE' || r.professionalRole === 'CARE_MANAGER'
-  );
-  const doctorRequest = requests.find((r) => r.professionalRole === 'DOCTOR');
-
-  const unreadCount = notifications.filter((n) => n.deliveryStatus === 'SENT').length;
+  const acceptedDocRequest = requests.find((r) => r.status === 'ACCEPTED');
 
   return (
-    <div className="psel-shell">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Current Doctor Status Summary */}
+      <section className="card" style={{ padding: '18px 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.12rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Stethoscope size={19} color="#0f766e" />
+              Find &amp; Select a Doctor
+            </h2>
+            <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+              Only available doctors with open slots (max <strong>{maxPatients} patients per doctor</strong>) are listed. You are carried into a doctor&apos;s care panel only after they <strong>accept</strong> your request.
+            </p>
+          </div>
+          {mode === 'dashboard' && onNavigateTab && (
+            <button type="button" className="new-assess-btn" onClick={() => onNavigateTab('teamselect')}>
+              Browse Doctors →
+            </button>
+          )}
+        </div>
+
+        {(selectedTeam?.doctorName || acceptedDocRequest) && (
+          <div style={{ marginTop: '12px', padding: '10px 14px', borderRadius: '10px', background: '#ecfdf5', border: '1px solid #6ee7b7', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.86rem', color: '#065f46' }}>
+            <UserCheck size={17} />
+            <span>
+              Assigned Doctor:{' '}
+              <strong>{selectedTeam?.doctorName || acceptedDocRequest?.professionalName}</strong>{' '}
+              (Accepted)
+            </span>
+          </div>
+        )}
+      </section>
+
       {err && (
-        <div className="alert-banner">
-          <AlertCircle size={17} />
+        <div className="hl-error-pill" style={{ margin: 0 }}>
+          <AlertCircle size={15} />
           <span>{err}</span>
         </div>
       )}
       {successMsg && (
-        <div className="trend-alert-strip info">
-          <CheckCircle2 size={17} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#ecfdf5', border: '1px solid #6ee7b7', color: '#065f46', padding: '10px 14px', borderRadius: '10px', fontSize: '0.85rem' }}>
+          <CheckCircle2 size={15} />
           <span>{successMsg}</span>
         </div>
       )}
 
-      {/* Selected Healthcare Team & Independent Request Status */}
-      <section className="kpi-grid">
-        <div className="kpi-card">
-          <div>
-            <div className="kpi-label">Nurse Care Manager</div>
-            <div className="kpi-value" style={{ fontSize: '1.08rem' }}>
-              {nurseRequest?.professionalName || selectedTeam?.nurseName || 'Not Selected'}
+      {/* Search & Browse Doctors */}
+      {mode !== 'dashboard' && (
+        <section className="card" style={{ padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+            <div className="search-box" style={{ flex: 1, minWidth: '240px', maxWidth: '420px' }}>
+              <Search size={15} color="#64748b" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search doctor by name or specialty..."
+              />
+              {searchTerm && (
+                <button type="button" onClick={() => setSearchTerm('')} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b' }}>
+                  <X size={14} />
+                </button>
+              )}
             </div>
-            <div className="kpi-sub">
-              {nurseRequest ? <StatusBadge status={nurseRequest.status} /> : 'Choose below'}
-            </div>
+            <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+              {searchTerm.trim()
+                ? `${displayedDoctors.length} match(es)`
+                : `${availableDoctors.length} available doctor(s)`}
+            </span>
           </div>
-          <div className="kpi-icon">
-            <Users size={20} />
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div>
-            <div className="kpi-label">Primary Doctor</div>
-            <div className="kpi-value" style={{ fontSize: '1.08rem' }}>
-              {doctorRequest?.professionalName || selectedTeam?.doctorName || 'Not Selected'}
-            </div>
-            <div className="kpi-sub">
-              {doctorRequest ? <StatusBadge status={doctorRequest.status} /> : 'Choose below'}
-            </div>
-          </div>
-          <div className="kpi-icon">
-            <Stethoscope size={20} />
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div>
-            <div className="kpi-label">Assignment Requests</div>
-            <div className="kpi-value">{requests.length}</div>
-            <div className="kpi-sub">
-              {requests.filter((r) => r.status === 'ACCEPTED').length} Accepted •{' '}
-              {requests.filter((r) => r.status === 'PENDING').length} Pending
-            </div>
-          </div>
-          <div className="kpi-icon">
-            <UserCheck size={20} />
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div>
-            <div className="kpi-label">Notifications</div>
-            <div className="kpi-value">{notifications.length}</div>
-            <div className="kpi-sub">{unreadCount} unread • In-App / Email / SMS</div>
-          </div>
-          <div className="kpi-icon">
-            <Bell size={20} />
-          </div>
-        </div>
-      </section>
-
-      {/* Selection Bar & Search */}
-      {(mode === 'full' || requests.length === 0) && (
-        <>
-          <section className="card psel-toolbar">
-            <div>
-              <h3 className="card-title">
-                <Sparkles size={18} color="#0f766e" />
-                Select Your Healthcare Team (Patient: {patientCode})
-              </h3>
-              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-                Choose 1 Nurse Care Manager and 1 Doctor independently. Both receive instant In-App, Email, and SMS requests.
-              </p>
-            </div>
-
-            <div className="psel-toolbar-right">
-              <div className="search-box">
-                <Search size={15} color="#64748b" />
-                <input
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search specialization or name..."
-                />
-              </div>
-
-              <button
-                type="button"
-                className="new-assess-btn"
-                disabled={!selectedNurse || !selectedDoctor}
-                onClick={() => setConfirmOpen(true)}
-              >
-                <Check size={15} />
-                Review &amp; Confirm Selection ({(selectedNurse ? 1 : 0) + (selectedDoctor ? 1 : 0)}/2)
-              </button>
-            </div>
-          </section>
 
           {loading ? (
-            <div className="card trend-empty-inline">Loading authorized professionals...</div>
+            <p style={{ color: '#64748b', fontSize: '0.86rem' }}>Loading doctors...</p>
+          ) : displayedDoctors.length === 0 ? (
+            <div style={{ padding: '20px', textAlign: 'center', borderRadius: '10px', background: '#f8fafc', border: '1px dashed #cbd5e1', color: '#475569', fontSize: '0.88rem' }}>
+              {searchTerm.trim()
+                ? `No doctor found matching "${searchTerm}".`
+                : 'No doctors are currently available with open slots.'}
+            </div>
           ) : (
-            <div className="psel-two-col">
-              {/* Find a Nurse Care Manager */}
-              <section className="card">
-                <div className="card-header">
-                  <h3 className="card-title">
-                    <Users size={18} color="#0f766e" />
-                    Find a Nurse Care Manager
-                  </h3>
-                  <span className="field-tag">{nurses.filter(filterFn).length} AVAILABLE</span>
-                </div>
-                <div className="psel-cards-list">
-                  {nurses.filter(filterFn).map((n) => {
-                    const isPicked = selectedNurse?.id === n.id;
-                    return (
-                      <div
-                        key={n.id}
-                        className={`psel-pro-card ${isPicked ? 'selected' : ''}`}
-                      >
-                        <div className="psel-pro-top">
-                          <ProfessionalAvatar name={n.fullName} role={n.role} />
-                          <div className="psel-pro-meta">
-                            <div className="psel-pro-name">
-                              <strong>{n.fullName}</strong>
-                              <span className={`rbac-role-badge role-${n.role}`}>{n.role}</span>
-                            </div>
-                            <div className="psel-pro-spec">
-                              {n.specialty} • {n.experienceYears || 8} yrs exp
-                            </div>
-                            <span className={`psel-avail ${n.availabilityStatus === 'AVAILABLE' ? 'on' : 'busy'}`}>
-                              ● {n.availabilityStatus || 'AVAILABLE'}
-                            </span>
-                          </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '12px' }}>
+              {displayedDoctors.map((doc) => {
+                const isAvailable = Boolean(doc.available);
+                const existingReq = activeRequestByDocId[doc.id];
+                const isSelected = selectedDoctor?.id === doc.id;
+                return (
+                  <div
+                    key={doc.id}
+                    style={{
+                      border: isSelected ? '2px solid #0f766e' : isAvailable ? '1px solid #e2e8f0' : '1px solid #fecaca',
+                      background: isAvailable ? '#fff' : '#fef2f2',
+                      borderRadius: '12px',
+                      padding: '14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      opacity: isAvailable ? 1 : 0.85,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <DoctorAvatar name={doc.fullName} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#0f172a' }}>{doc.fullName}</div>
+                        <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                          {doc.specialty || 'General Medicine'}
+                          {doc.experienceYears ? ` • ${doc.experienceYears} yrs exp` : ''}
                         </div>
-                        <p className="psel-pro-bio">{n.bio}</p>
-                        <button
-                          type="button"
-                          className={isPicked ? 'new-assess-btn' : 'preset-btn'}
-                          onClick={() => setSelectedNurse(isPicked ? null : n)}
-                        >
-                          {isPicked ? '✓ Selected Nurse Care Manager' : 'Select Nurse Care Manager'}
-                        </button>
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Find a Doctor */}
-              <section className="card">
-                <div className="card-header">
-                  <h3 className="card-title">
-                    <Stethoscope size={18} color="#2563eb" />
-                    Find a Doctor
-                  </h3>
-                  <span className="field-tag">{doctors.filter(filterFn).length} AVAILABLE</span>
-                </div>
-                <div className="psel-cards-list">
-                  {doctors.filter(filterFn).map((d) => {
-                    const isPicked = selectedDoctor?.id === d.id;
-                    return (
-                      <div
-                        key={d.id}
-                        className={`psel-pro-card ${isPicked ? 'selected' : ''}`}
-                      >
-                        <div className="psel-pro-top">
-                          <ProfessionalAvatar name={d.fullName} role="DOCTOR" />
-                          <div className="psel-pro-meta">
-                            <div className="psel-pro-name">
-                              <strong>{d.fullName}</strong>
-                              <span className="rbac-role-badge role-DOCTOR">DOCTOR</span>
-                            </div>
-                            <div className="psel-pro-spec">
-                              {d.specialty} • {d.experienceYears || 11} yrs exp
-                            </div>
-                            <span className={`psel-avail ${d.availabilityStatus === 'AVAILABLE' ? 'on' : 'busy'}`}>
-                              ● {d.availabilityStatus || 'AVAILABLE'}
-                            </span>
-                          </div>
-                        </div>
-                        <p className="psel-pro-bio">{d.bio}</p>
-                        <button
-                          type="button"
-                          className={isPicked ? 'new-assess-btn' : 'preset-btn'}
-                          onClick={() => setSelectedDoctor(isPicked ? null : d)}
-                        >
-                          {isPicked ? '✓ Selected Doctor' : 'Select Doctor'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Assignment Request Status & Multi-Channel Notification History */}
-      <div className="psel-two-col">
-        <section className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              <UserCheck size={18} color="#0f766e" />
-              Assignment Request Status
-            </h3>
-            {mode === 'dashboard' && onNavigateTab && (
-              <button
-                type="button"
-                className="preset-btn"
-                onClick={() => onNavigateTab('teamselect')}
-              >
-                Browse Professionals →
-              </button>
-            )}
-          </div>
-          {requests.length === 0 ? (
-            <div className="trend-empty-inline">
-              No selection requests submitted yet. Select one Nurse Care Manager and one Doctor above to get started.
-            </div>
-          ) : (
-            <div className="p360-notes-list">
-              {requests.map((r) => (
-                <div key={r.id} className="p360-note-item">
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                      <strong>{r.professionalName}</strong>
-                      <span className={`rbac-role-badge role-${r.professionalRole}`}>
-                        {r.professionalRole}
-                      </span>
-                      <StatusBadge status={r.status} />
                     </div>
-                    <div className="field-tag" style={{ marginTop: '0.25rem' }}>
-                      {r.professionalSpecialty} • Sent {new Date(r.createdAt).toLocaleString()}
+
+                    {doc.bio && (
+                      <div style={{ fontSize: '0.78rem', color: '#64748b', lineHeight: 1.4 }}>{doc.bio}</div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      {isAvailable ? (
+                        <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#166534', background: '#dcfce7', padding: '3px 8px', borderRadius: '999px' }}>
+                          AVAILABLE • {doc.assignedPatientsCount ?? 0}/{doc.maxPatients ?? maxPatients} patients
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#991b1b', background: '#fee2e2', padding: '3px 8px', borderRadius: '999px' }}>
+                          NOT AVAILABLE
+                        </span>
+                      )}
+                      {isAvailable && (
+                        <span style={{ fontSize: '0.73rem', color: '#0f766e', fontWeight: 600 }}>
+                          {doc.remainingSlots ?? maxPatients} slots left
+                        </span>
+                      )}
                     </div>
-                    {r.responseNote && <p style={{ marginTop: '0.3rem' }}>Response: {r.responseNote}</p>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
 
-        <section className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              <Bell size={18} color="#0f766e" />
-              Multi-Channel Notification History
-            </h3>
-            <span className="field-tag">{notifications.length} EVENTS</span>
-          </div>
-
-          {smsStatus && (
-            <div
-              className="psel-req-card"
-              style={{ marginBottom: '0.75rem', background: smsStatus.ready ? '#f0fdfa' : '#fffbeb', borderColor: smsStatus.ready ? '#99f6e4' : '#fde68a' }}
-            >
-              <div className="psel-req-top">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <Phone size={14} color="#0f766e" />
-                  <strong>Phone SMS Gateway ({smsStatus.provider})</strong>
-                  <span className={`risk-badge ${smsStatus.ready ? 'LOW' : 'MODERATE'}`}>
-                    {smsStatus.ready ? 'CONNECTED' : 'PAIR PHONE'}
-                  </span>
-                </div>
-                <span className="field-tag">
-                  Devices: {smsStatus.pairedDevicesCount ?? 0}
-                </span>
-              </div>
-              <div className="psel-req-meta">{smsStatus.message}</div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
-                <input
-                  type="tel"
-                  className="psel-note-input"
-                  style={{ flex: '1 1 180px' }}
-                  value={testSmsPhone}
-                  onChange={(e) => setTestSmsPhone(e.target.value)}
-                  placeholder="Enter mobile number (+919876543210)"
-                />
-                <button
-                  type="button"
-                  className="preset-btn"
-                  disabled={!testSmsPhone.trim() || sendingTestSms}
-                  onClick={handleSendTestSms}
-                >
-                  <Phone size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.25rem' }} />
-                  {sendingTestSms ? 'Sending SMS...' : 'Send Test SMS'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {notifications.length === 0 ? (
-            <div className="trend-empty-inline">
-              Notifications (In-App, Email, SMS) will appear here when requests are submitted or responded to.
-            </div>
-          ) : (
-            <div className="p360-notes-list">
-              {notifications.slice(0, 12).map((n) => (
-                <div key={n.id} className="p360-note-item">
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      <ChannelPill channel={n.channel} />
-                      <span className={`risk-badge ${n.deliveryStatus === 'FAILED' ? 'HIGH' : n.deliveryStatus === 'SENT' ? 'MODERATE' : 'LOW'}`}>
-                        {n.deliveryStatus}
-                      </span>
-                      <span className="field-tag">{new Date(n.createdAt).toLocaleString()}</span>
-                    </div>
-                    <p style={{ marginTop: '0.3rem' }}>{n.message}</p>
-                    {n.errorDetail && (
-                      <div className="field-tag" style={{ marginTop: '0.2rem', color: n.deliveryStatus === 'FAILED' ? '#b91c1c' : '#475569' }}>
-                        {n.errorDetail}
+                    {!isAvailable && (
+                      <div style={{ fontSize: '0.76rem', color: '#991b1b', fontWeight: 500 }}>
+                        {doc.unavailableReason || 'This doctor is currently not available.'}
                       </div>
                     )}
+
+                    {existingReq ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '4px' }}>
+                        <span style={{ fontSize: '0.78rem', color: '#475569' }}>Request Status:</span>
+                        <StatusBadge status={existingReq.status} />
+                      </div>
+                    ) : isAvailable ? (
+                      <button
+                        type="button"
+                        className="new-assess-btn"
+                        style={{ width: '100%', justifyContent: 'center', marginTop: '2px' }}
+                        onClick={() => {
+                          setSelectedDoctor(doc);
+                          setConfirmOpen(true);
+                          setErr('');
+                        }}
+                      >
+                        <Check size={14} />
+                        Request This Doctor
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="preset-btn"
+                        style={{ width: '100%', justifyContent: 'center', cursor: 'not-allowed', opacity: 0.6 }}
+                      >
+                        Not Available
+                      </button>
+                    )}
                   </div>
-                  {n.channel === 'IN_APP' && n.deliveryStatus === 'SENT' && (
-                    <button
-                      type="button"
-                      className="preset-btn"
-                      onClick={() => handleMarkNotifRead(n.id)}
-                    >
-                      Mark Read
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
-      </div>
+      )}
+
+      {/* Request History Table */}
+      <section className="card" style={{ padding: '18px 20px' }}>
+        <h3 style={{ margin: '0 0 10px', fontSize: '0.96rem' }}>My Doctor Requests ({requests.length})</h3>
+        {requests.length === 0 ? (
+          <p style={{ margin: 0, fontSize: '0.84rem', color: '#64748b' }}>
+            You haven&apos;t sent any doctor selection requests yet.
+          </p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {requests.map((r) => (
+              <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc' }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem', color: '#0f172a' }}>{r.professionalName}</div>
+                  <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                    {r.requestNote || 'Patient doctor selection request'}
+                    {r.responseNote ? ` • Doctor reply: ${r.responseNote}` : ''}
+                  </div>
+                </div>
+                <StatusBadge status={r.status} />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Scoped Notifications */}
+      {notifications.length > 0 && (
+        <section className="card" style={{ padding: '18px 20px' }}>
+          <h3 style={{ margin: '0 0 10px', fontSize: '0.96rem' }}>Recent Updates</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {notifications.slice(0, 6).map((n) => (
+              <div key={n.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                <span style={{ fontSize: '0.82rem', color: '#334155' }}>{n.message}</span>
+                <ChannelPill channel={n.channel} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Confirmation Modal */}
-      {confirmOpen && selectedNurse && selectedDoctor && (
-        <div
-          className="rbac-modal-backdrop"
-          onClick={() => setConfirmOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm Healthcare Team Selection"
-        >
-          <div className="rbac-modal-card" onClick={(e) => e.stopPropagation()}>
+      {confirmOpen && selectedDoctor && (
+        <div className="rbac-modal-backdrop" onClick={() => !submitting && setConfirmOpen(false)}>
+          <div className="rbac-modal-card" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
             <div className="rbac-modal-head">
               <div>
-                <h3>Confirm Your Healthcare Team Selection</h3>
-                <p>
-                  Submitting creates <strong>two independent requests</strong> and notifies both professionals via In-App, Email, and SMS.
+                <h3 style={{ margin: 0 }}>Confirm Doctor Request</h3>
+                <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: '#64748b' }}>
+                  Send request to <strong>{selectedDoctor.fullName}</strong> ({selectedDoctor.specialty || 'Doctor'})
                 </p>
               </div>
-              <button type="button" className="icon-btn" onClick={() => setConfirmOpen(false)}>
+              <button type="button" className="icon-btn" onClick={() => !submitting && setConfirmOpen(false)}>
                 <X size={18} />
               </button>
             </div>
-
-            <div className="rbac-modal-body">
-              <div className="psel-two-col">
-                <div className="psel-pro-card selected">
-                  <span className="field-tag">SELECTED NURSE CARE MANAGER</span>
-                  <div className="psel-pro-top" style={{ marginTop: '0.4rem' }}>
-                    <ProfessionalAvatar name={selectedNurse.fullName} role={selectedNurse.role} />
-                    <div>
-                      <strong>{selectedNurse.fullName}</strong>
-                      <div className="psel-pro-spec">{selectedNurse.specialty}</div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="psel-pro-card selected">
-                  <span className="field-tag">SELECTED DOCTOR</span>
-                  <div className="psel-pro-top" style={{ marginTop: '0.4rem' }}>
-                    <ProfessionalAvatar name={selectedDoctor.fullName} role="DOCTOR" />
-                    <div>
-                      <strong>{selectedDoctor.fullName}</strong>
-                      <div className="psel-pro-spec">{selectedDoctor.specialty}</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="form-grid" style={{ marginTop: '0.35rem' }}>
-                <div className="field">
-                  <label>Notification Email (Optional)</label>
-                  <input
-                    type="email"
-                    value={patientEmail}
-                    onChange={(e) => setPatientEmail(e.target.value)}
-                    placeholder="patient@example.com"
-                  />
-                </div>
-                <div className="field">
-                  <label>SMS Number (Optional, PHI-free alerts)</label>
-                  <input
-                    type="tel"
-                    value={patientPhone}
-                    onChange={(e) => setPatientPhone(e.target.value)}
-                    placeholder="+15551234567"
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <label>Message / Care Note for Team</label>
-                <textarea
-                  className="ai-extract-textarea"
-                  rows={2}
-                  value={requestNote}
-                  onChange={(e) => setRequestNote(e.target.value)}
-                  placeholder="Optional: share scheduling preference or reason for care request..."
+            <div className="rbac-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Your Email</label>
+                <input
+                  type="email"
+                  value={patientEmail}
+                  onChange={(e) => setPatientEmail(e.target.value)}
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
                 />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
-                <button type="button" className="preset-btn" onClick={() => setConfirmOpen(false)}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Phone (Optional)</label>
+                <input
+                  type="tel"
+                  value={patientPhone}
+                  onChange={(e) => setPatientPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>Note for Doctor (Optional)</label>
+                <textarea
+                  rows={3}
+                  value={requestNote}
+                  onChange={(e) => setRequestNote(e.target.value)}
+                  placeholder="Reason for visit or brief note..."
+                  style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button type="button" className="preset-btn" onClick={() => setConfirmOpen(false)} disabled={submitting}>
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  className="new-assess-btn"
-                  disabled={submitting}
-                  onClick={handleConfirmSubmit}
-                >
-                  <MessageSquare size={14} />
-                  {submitting ? 'Submitting Requests...' : 'Confirm & Send Requests'}
+                <button type="button" className="new-assess-btn" onClick={handleConfirmSubmit} disabled={submitting}>
+                  {submitting ? 'Sending...' : 'Send Request'}
                 </button>
               </div>
             </div>

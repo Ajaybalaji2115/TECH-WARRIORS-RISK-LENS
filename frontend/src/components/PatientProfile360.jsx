@@ -29,10 +29,12 @@ import {
   addPatientDocument,
   deleteCareNote,
   deletePatientDocument,
+  fetchAccessibleMedicalPatients,
   fetchPatientProfile,
   generateClinicalHandoff,
   toggleCareNote,
 } from '../api/risklensApi';
+import LongitudinalMedicalHistory from './LongitudinalMedicalHistory';
 
 function ProfileGauge({ score, riskLevel }) {
   const radius = 44;
@@ -186,6 +188,7 @@ export default function PatientProfile360({
   patients,
   patientCode,
   perms,
+  activeActor,
   onSelectPatientCode,
   onBackToPatients,
   onNewAssessmentForPatient,
@@ -194,10 +197,41 @@ export default function PatientProfile360({
 }) {
   const canDeleteRecord = perms ? Boolean(perms.PATIENT_RECORD_DELETE) : true;
   const canWriteCare = perms ? Boolean(perms.PATIENT_CARE_WRITE) : true;
+  const isDoctor = activeActor?.role === 'DOCTOR';
   const [subTab, setSubTab] = useState('overview');
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [authorizedPatients, setAuthorizedPatients] = useState([]);
+  const [authLoaded, setAuthLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAuthLoaded(false);
+    fetchAccessibleMedicalPatients()
+      .then((list) => {
+        if (cancelled) return;
+        const rows = Array.isArray(list) ? list : [];
+        setAuthorizedPatients(rows);
+        setAuthLoaded(true);
+        if (
+          isDoctor &&
+          rows.length > 0 &&
+          (!patientCode || !rows.some((r) => r.patientCode === patientCode))
+        ) {
+          onSelectPatientCode(rows[0].patientCode);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthorizedPatients([]);
+          setAuthLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeActor?.role, activeActor?.fullName]);
 
   // Care note form state
   const [noteType, setNoteType] = useState('FOLLOW_UP');
@@ -366,6 +400,29 @@ export default function PatientProfile360({
     }).catch(() => null);
   }
 
+  if (isDoctor && authLoaded && authorizedPatients.length === 0) {
+    return (
+      <section className="card" style={{ padding: '24px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px', color: '#0f766e' }}>
+          <Lock size={19} />
+          <h3 style={{ margin: 0, fontSize: '1.05rem' }}>No Assigned Patients Yet</h3>
+        </div>
+        <p style={{ margin: 0, fontSize: '0.88rem', color: '#475569' }}>
+          For patient privacy, <strong>{activeActor?.fullName}</strong> can only view 360° profiles for assigned patients.
+          Once you accept a patient&apos;s request (or an Admin assigns a patient to you), their profile will appear here automatically.
+        </p>
+      </section>
+    );
+  }
+
+  if (isDoctor && (!authLoaded || (patientCode && !authorizedPatients.some((p) => p.patientCode === patientCode)))) {
+    return (
+      <section className="card">
+        <div className="trend-empty-inline">Loading your assigned patients...</div>
+      </section>
+    );
+  }
+
   if (!patientCode) {
     return (
       <section className="card">
@@ -386,6 +443,42 @@ export default function PatientProfile360({
   }
 
   if (!profile) {
+    const fallbackAuth = authorizedPatients.find((p) => p.patientCode === patientCode);
+    if (isDoctor && fallbackAuth) {
+      return (
+        <div className="p360-shell">
+          <div className="p360-action-bar">
+            <div className="p360-action-left">
+              <button type="button" className="preset-btn" onClick={onBackToPatients}>
+                <ArrowLeft size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
+                Back to Patients
+              </button>
+              <select
+                className="rec-patient-select"
+                value={patientCode}
+                onChange={(e) => onSelectPatientCode(e.target.value)}
+              >
+                {authorizedPatients.map((p) => (
+                  <option key={p.patientCode} value={p.patientCode}>
+                    {p.patientName} ({p.patientCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <section className="card" style={{ padding: '20px' }}>
+            <h3 style={{ margin: '0 0 6px' }}>{fallbackAuth.patientName} ({fallbackAuth.patientCode})</h3>
+            <p style={{ margin: '0 0 14px', fontSize: '0.86rem', color: '#64748b' }}>
+              This patient is assigned to you. No LightGBM risk assessment has been recorded yet — you can view/update their Longitudinal Medical History below or run a new assessment.
+            </p>
+            <LongitudinalMedicalHistory
+              patientCode={fallbackAuth.patientCode}
+              activeActor={activeActor}
+            />
+          </section>
+        </div>
+      );
+    }
     return (
       <section className="card">
         {err && <div className="alert-banner">{err}</div>}
@@ -403,6 +496,7 @@ export default function PatientProfile360({
   const carePlanNotes = profile.careNotes.filter(
     (n) => n.noteType === 'CARE_PLAN' || n.noteType === 'FOLLOW_UP'
   );
+  const dropdownPatients = isDoctor ? authorizedPatients : patients;
 
   return (
     <div className="p360-shell">
@@ -415,14 +509,14 @@ export default function PatientProfile360({
             <ArrowLeft size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
             Back to Patients
           </button>
-          {patients.length > 0 && (
+          {dropdownPatients.length > 0 && (
             <select
               aria-label="Switch patient profile"
               className="rec-patient-select"
               value={profile.patientCode}
               onChange={(e) => onSelectPatientCode(e.target.value)}
             >
-              {patients.map((p) => (
+              {dropdownPatients.map((p) => (
                 <option key={p.patientCode} value={p.patientCode}>
                   {p.patientName} ({p.patientCode})
                 </option>
@@ -493,6 +587,12 @@ export default function PatientProfile360({
       <nav className="p360-subtabs" aria-label="Patient 360 sections">
         {SUBTABS.map((t) => {
           const Icon = t.icon;
+          const dynamicLabel =
+            t.id === 'medical'
+              ? isDoctor
+                ? 'Longitudinal Medical History'
+                : 'Medical History'
+              : t.label;
           return (
             <button
               key={t.id}
@@ -501,7 +601,7 @@ export default function PatientProfile360({
               onClick={() => setSubTab(t.id)}
             >
               <Icon size={15} />
-              {t.label}
+              {dynamicLabel}
             </button>
           );
         })}
@@ -851,71 +951,12 @@ export default function PatientProfile360({
         </section>
       )}
 
-      {/* TAB 3: MEDICAL HISTORY */}
+      {/* TAB 3: LONGITUDINAL MEDICAL HISTORY */}
       {subTab === 'medical' && (
-        <div className="p360-two-col">
-          <section className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.85rem' }}>
-              <Hospital size={18} color="#0f766e" />
-              Hospital & Visit History
-            </h3>
-            <div className="p360-kv-list">
-              <div><span>Latest Reported Visits</span><strong>{latest.previousVisits}</strong></div>
-              <div><span>Latest Inpatient Stays</span><strong>{latest.previousInpatients}</strong></div>
-              <div><span>Documented Conditions</span><strong>{latest.conditionCount}</strong></div>
-              <div><span>Days Since Last Visit</span><strong>{latest.daysSinceLastVisit} days</strong></div>
-            </div>
-            <div className="section-heading">Recorded Condition Notes ({conditionNotes.length})</div>
-            {conditionNotes.length === 0 ? (
-              <div className="trend-empty-inline">No specific condition notes logged yet.</div>
-            ) : (
-              <div className="p360-notes-list">
-                {conditionNotes.map((n) => (
-                  <div key={n.id} className="p360-note-item">
-                    <div>
-                      <strong>{n.title}</strong>
-                      {n.details && <p>{n.details}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={!canDeleteRecord}
-                      title={
-                        canDeleteRecord
-                          ? 'Delete record'
-                          : 'Restricted: requires ADMIN or DOCTOR role'
-                      }
-                      onClick={() => handleDeleteNote(n.id)}
-                    >
-                      {canDeleteRecord ? <Trash2 size={14} /> : <Lock size={13} />}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.85rem' }}>
-              Log Condition / Admission History
-            </h3>
-            <form onSubmit={(e) => handleAddNote(e, 'CONDITION')} className="p360-form">
-              <input
-                placeholder="Condition or admission note (e.g. Type 2 Diabetes / ER Visit)"
-                value={noteTitle}
-                onChange={(e) => setNoteTitle(e.target.value)}
-                required
-              />
-              <textarea
-                rows={3}
-                placeholder="Clinical details or discharge notes..."
-                value={noteDetails}
-                onChange={(e) => setNoteDetails(e.target.value)}
-              />
-              <button type="submit" className="submit-btn">Save to Medical History</button>
-            </form>
-          </section>
-        </div>
+        <LongitudinalMedicalHistory
+          patientCode={profile.patientCode}
+          activeActor={activeActor}
+        />
       )}
 
       {/* TAB 4: MEDICATIONS */}

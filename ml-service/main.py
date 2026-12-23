@@ -66,6 +66,8 @@ async def lifespan(app: FastAPI):
     bundle = load_model_bundle()
     model_bundle["model"] = bundle["model"]
     model_bundle["features"] = list(bundle["features"])
+    model_bundle["model_version"] = bundle.get("model_version", "v3.0-monotonic")
+    model_bundle["monotone_constraints"] = bundle.get("monotone_constraints", [])
     model_bundle["metrics"] = bundle.get("metrics", {})
     yield
     model_bundle.clear()
@@ -171,6 +173,9 @@ def model_info() -> dict:
     }
     return {
         "model_type": type(model).__name__,
+        "model_version": model_bundle.get("model_version", "v3.0-monotonic"),
+        "monotone_constraints": dict(zip(features, model_bundle.get("monotone_constraints", []))),
+        "prediction_basis": "Zero-anchored LACE-aligned monotonic LightGBM utilization, comorbidity & polypharmacy model",
         "n_estimators": int(getattr(model, "n_estimators", 0)),
         "max_depth": int(getattr(model, "max_depth", 0)),
         "num_leaves": int(getattr(model, "num_leaves", 0)),
@@ -259,6 +264,7 @@ def predict(payload: PredictionInput) -> PredictionOutput:
         use_llm=True,
     )
 
+    version_tag = model_bundle.get("model_version", "v3.0-monotonic")
     return PredictionOutput(
         risk_score=risk_score,
         risk_probability=round(proba, 4),
@@ -267,9 +273,55 @@ def predict(payload: PredictionInput) -> PredictionOutput:
         risk_drivers=drivers,
         recommendations=[f"{r.title}: {r.description}" for r in structured],
         structured_recommendations=structured,
-        model_name="LightGBM (risklens_model.pkl)",
+        model_name=f"LightGBM {version_tag} (risklens_model.pkl)",
         features_used=features,
     )
+
+
+@app.post("/verify-consistency")
+def verify_consistency(payload: PredictionInput) -> dict[str, Any]:
+    """Verify deterministic repeatability on the active model and quantify any historical v1/v2 version drift."""
+    if "model" not in model_bundle:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    model = model_bundle["model"]
+    features = model_bundle["features"]
+    is_female = payload.gender.upper().startswith("F")
+    row = {
+        "AGE": float(payload.age),
+        "PREVIOUS_VISITS": float(payload.previous_visits),
+        "PREVIOUS_INPATIENTS": float(payload.previous_inpatients),
+        "CONDITION_COUNT": float(payload.condition_count),
+        "MEDICATION_COUNT": float(payload.medication_count),
+        "DAYS_SINCE_LAST_VISIT": float(payload.days_since_last_visit),
+        "GENDER_F": 1.0 if is_female else 0.0,
+        "GENDER_M": 0.0 if is_female else 1.0,
+    }
+    df = pd.DataFrame([row])[features]
+    run_1 = round(float(model.predict_proba(df)[0][1]) * 100.0, 2)
+    run_2 = round(float(model.predict_proba(df)[0][1]) * 100.0, 2)
+
+    historical_comparison: dict[str, float | None] = {"v1_colab": None, "v2_uniform": None}
+    for key, fname in [
+        ("v1_colab", "risklens_model_colab_backup.pkl"),
+        ("v2_uniform", "risklens_model_v2_uniform_backup.pkl"),
+    ]:
+        p = BASE_DIR / "model" / fname
+        if p.exists():
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                hb = joblib.load(p)
+            hm = hb["model"]
+            historical_comparison[key] = round(float(hm.predict_proba(df)[0][1]) * 100.0, 2)
+
+    return {
+        "active_version": model_bundle.get("model_version", "v3.0-monotonic"),
+        "deterministic": run_1 == run_2,
+        "variance": round(abs(run_1 - run_2), 4),
+        "active_score_run_1": run_1,
+        "active_score_run_2": run_2,
+        "active_level": classify_risk(run_1),
+        "historical_scores": historical_comparison,
+    }
 
 
 class RecordChatInput(BaseModel):

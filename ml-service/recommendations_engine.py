@@ -138,7 +138,7 @@ def _call_nvidia_nim(
                     "temperature": 0.25,
                     "chat_template_kwargs": {"enable_thinking": False},
                 },
-                timeout=8.0,
+                timeout=20.0,
             )
             if resp.status_code != 200:
                 logger.warning("NVIDIA NIM %s returned HTTP %s", model_id, resp.status_code)

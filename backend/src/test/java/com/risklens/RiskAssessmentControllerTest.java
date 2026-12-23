@@ -6,6 +6,7 @@ import com.risklens.dto.AssessmentRequest;
 import com.risklens.dto.AssessmentResponse;
 import com.risklens.dto.DashboardStatsResponse;
 import com.risklens.dto.MlPredictResponse;
+import com.risklens.dto.PatientPriorityItemDto;
 import com.risklens.dto.PatientProfileResponse;
 import com.risklens.dto.RecommendationReviewRequest;
 import com.risklens.dto.RisingRiskAlertDto;
@@ -314,6 +315,21 @@ class RiskAssessmentControllerTest {
                         .header("X-User-Role", "DOCTOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status_quo_day90").value(81.2));
+
+        PatientPriorityItemDto pItem = new PatientPriorityItemDto(
+                1, "RL-3195", "Ramesh Iyer", 1L, 72.0, "M",
+                73.8, "HIGH", 82.0, 76.7, "IMMEDIATE",
+                16, 3, 10, 18, 7, 15.0, 2, 1, true, true, 2,
+                List.of("3 inpatient stays (+30)"), "Score Tie (73.8) — See FIRST", Instant.now()
+        );
+        when(service.getPrioritizedPatientQueue("tie_break")).thenReturn(List.of(pItem));
+        mockMvc.perform(get("/api/assessments/priority-queue")
+                        .param("mode", "tie_break")
+                        .header("X-User-Role", "DOCTOR"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].priorityRank").value(1))
+                .andExpect(jsonPath("$[0].urgencyTier").value("IMMEDIATE"))
+                .andExpect(jsonPath("$[0].hasSameScoreTie").value(true));
     }
 }
 

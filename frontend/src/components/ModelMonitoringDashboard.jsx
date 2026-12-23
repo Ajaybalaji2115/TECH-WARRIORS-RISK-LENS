@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BrainCircuit,
   CheckCircle2,
   Database,
   Gauge,
+  GitCompare,
+  Layers,
   RefreshCw,
   Scale,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
 } from 'lucide-react';
-import { fetchModelMonitoring } from '../api/risklensApi';
+import {
+  fetchModelMonitoring,
+  rescoreAllAssessments,
+  verifyModelConsistency,
+} from '../api/risklensApi';
 
 function CvAccuracyChart({ folds }) {
   if (!folds || folds.length === 0) return null;
@@ -266,10 +274,24 @@ function DataHealthSemiGauge({ score, status }) {
   );
 }
 
-export default function ModelMonitoringDashboard() {
+export default function ModelMonitoringDashboard({ onRescored }) {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [rescoring, setRescoring] = useState(false);
+  const [rescoreSummary, setRescoreSummary] = useState(null);
+  const [consInput, setConsInput] = useState({
+    patientName: 'Consistency Probe',
+    age: 54,
+    gender: 'M',
+    previousVisits: 3,
+    previousInpatients: 2,
+    conditionCount: 8,
+    medicationCount: 14,
+    daysSinceLastVisit: 7,
+  });
+  const [consResult, setConsResult] = useState(null);
+  const [consLoading, setConsLoading] = useState(false);
 
   async function loadReport() {
     setLoading(true);
@@ -281,6 +303,43 @@ export default function ModelMonitoringDashboard() {
       setErr(e.message || 'Unable to load model monitoring metrics.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleRescoreAll() {
+    setRescoring(true);
+    setErr('');
+    try {
+      const res = await rescoreAllAssessments();
+      setRescoreSummary(res);
+      await loadReport();
+      if (onRescored) await onRescored();
+    } catch (e) {
+      setErr(e.message || 'Failed to re-score stored assessments.');
+    } finally {
+      setRescoring(false);
+    }
+  }
+
+  async function handleVerifyConsistency(e) {
+    if (e) e.preventDefault();
+    setConsLoading(true);
+    try {
+      const res = await verifyModelConsistency({
+        patientName: consInput.patientName || 'Consistency Probe',
+        age: Number(consInput.age),
+        gender: consInput.gender,
+        previousVisits: Number(consInput.previousVisits),
+        previousInpatients: Number(consInput.previousInpatients),
+        conditionCount: Number(consInput.conditionCount),
+        medicationCount: Number(consInput.medicationCount),
+        daysSinceLastVisit: Number(consInput.daysSinceLastVisit),
+      });
+      setConsResult(res);
+    } catch (e) {
+      setErr(e.message || 'Consistency check failed.');
+    } finally {
+      setConsLoading(false);
     }
   }
 
@@ -326,11 +385,47 @@ export default function ModelMonitoringDashboard() {
           </div>
         </div>
 
-        <button type="button" className="preset-btn" onClick={loadReport} disabled={loading}>
-          <RefreshCw size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
-          Refresh Metrics
-        </button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="new-assess-btn"
+            onClick={handleRescoreAll}
+            disabled={rescoring || loading}
+          >
+            <Sparkles size={14} />
+            {rescoring ? 'Syncing Stored Records...' : 'Sync DB Scores to v3.0'}
+          </button>
+          <button type="button" className="preset-btn" onClick={loadReport} disabled={loading}>
+            <RefreshCw size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+            Refresh Metrics
+          </button>
+        </div>
       </div>
+
+      {rescoreSummary && (
+        <section className="card mon-sync-banner">
+          <div className="mon-sync-head">
+            <CheckCircle2 size={18} color="#0f766e" />
+            <strong>
+              Synchronized {rescoreSummary.rescoredCount} stored MySQL assessments to{' '}
+              {rescoreSummary.activeModel}
+            </strong>
+            <span className="field-tag">
+              {rescoreSummary.changedCount} updated from prior model versions
+            </span>
+          </div>
+          {(rescoreSummary.changes || []).length > 0 && (
+            <div className="mon-sync-changes">
+              {rescoreSummary.changes.map((c) => (
+                <span key={c.id} className="mon-sync-pill">
+                  {c.patientName} ({c.patientCode}): {c.previousScore} →{' '}
+                  <strong>{c.updatedScore}</strong> ({c.delta >= 0 ? `+${c.delta}` : c.delta})
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 8 Requested Metrics Strip */}
       <section className="mon-metrics-grid">
@@ -512,7 +607,7 @@ export default function ModelMonitoringDashboard() {
       <section className="card">
         <div className="card-header">
           <h3 className="card-title">Global Model Explainability — LightGBM Feature Split Importances</h3>
-          <span className="field-tag">{report?.active_model?.n_estimators || 400} TREES</span>
+          <span className="field-tag">{report?.active_model?.n_estimators || 180} TREES</span>
         </div>
         <div className="mon-imp-grid">
           {Object.entries(importances)
@@ -534,6 +629,185 @@ export default function ModelMonitoringDashboard() {
             ))}
         </div>
       </section>
+
+      {/* Model Prediction Basis, Required Parameters & Consistency Diagnostics */}
+      {report?.model_blueprint && (
+        <section className="card mon-blueprint-card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">
+                <BrainCircuit size={19} color="#0f766e" />
+                Prediction Basis, Clinical Parameters &amp; Model Consistency
+              </h3>
+              <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+                {report.model_blueprint.prediction_basis}
+              </p>
+            </div>
+            <span className="field-tag">
+              {report.model_blueprint.model_version || 'v3.0-monotonic'}
+            </span>
+          </div>
+
+          <div className="mon-causes-grid">
+            {(report.model_blueprint.consistency_root_causes || []).map((rc) => (
+              <div key={rc.title} className="mon-cause-box">
+                <strong>{rc.title}</strong>
+                <p>{rc.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mon-blueprint-two-col">
+            <div>
+              <div className="section-heading">
+                <Layers size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+                Active Model Input Parameters (8 Features)
+              </div>
+              <div className="table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Parameter</th>
+                      <th>Constraint</th>
+                      <th>Splits</th>
+                      <th>Clinical Basis</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(report.model_blueprint.active_parameters || []).map((p) => (
+                      <tr key={p.feature}>
+                        <td><strong>{p.feature}</strong></td>
+                        <td>
+                          <span className={`risk-badge ${p.monotone_constraint === 1 ? 'LOW' : 'MODERATE'}`}>
+                            {p.monotone_constraint === 1 ? '+1 Monotonic' : 'Unconstrained'}
+                          </span>
+                        </td>
+                        <td>{p.importance}</td>
+                        <td style={{ fontSize: '0.8rem', color: '#334155' }}>{p.role}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <div className="section-heading">
+                <Sparkles size={14} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+                Recommended Clinical Parameters to Train Next (v4.0 Roadmap)
+              </div>
+              <div className="mon-roadmap-list">
+                {(report.model_blueprint.recommended_future_parameters || []).map((grp) => (
+                  <div key={grp.category} className="mon-roadmap-item">
+                    <div className="mon-roadmap-title">{grp.category}</div>
+                    <div className="mon-roadmap-tags">
+                      {grp.parameters.map((param) => (
+                        <span key={param} className="field-tag">{param}</span>
+                      ))}
+                    </div>
+                    <p>{grp.clinical_impact}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Live Consistency & Version Drift Verifier */}
+          <form className="mon-cons-box" onSubmit={handleVerifyConsistency}>
+            <div className="mon-cons-head">
+              <div>
+                <strong>
+                  <GitCompare size={15} style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+                  Live Repeatability &amp; Version Drift Verifier
+                </strong>
+                <p className="whatif-helper" style={{ margin: '0.15rem 0 0' }}>
+                  Tests two back-to-back calls on the active model to verify 0.00 variance and compares historical v1.0 / v2.0 predictions on the same inputs.
+                </p>
+              </div>
+              <button type="submit" className="new-assess-btn" disabled={consLoading}>
+                {consLoading ? 'Verifying...' : 'Run Consistency Test'}
+              </button>
+            </div>
+
+            <div className="mon-cons-inputs">
+              <label>
+                Age
+                <input
+                  type="number"
+                  value={consInput.age}
+                  onChange={(e) => setConsInput((p) => ({ ...p, age: e.target.value }))}
+                />
+              </label>
+              <label>
+                Gender
+                <select
+                  value={consInput.gender}
+                  onChange={(e) => setConsInput((p) => ({ ...p, gender: e.target.value }))}
+                >
+                  <option value="M">M</option>
+                  <option value="F">F</option>
+                </select>
+              </label>
+              <label>
+                Visits
+                <input
+                  type="number"
+                  value={consInput.previousVisits}
+                  onChange={(e) => setConsInput((p) => ({ ...p, previousVisits: e.target.value }))}
+                />
+              </label>
+              <label>
+                Inpatients
+                <input
+                  type="number"
+                  value={consInput.previousInpatients}
+                  onChange={(e) => setConsInput((p) => ({ ...p, previousInpatients: e.target.value }))}
+                />
+              </label>
+              <label>
+                Conditions
+                <input
+                  type="number"
+                  value={consInput.conditionCount}
+                  onChange={(e) => setConsInput((p) => ({ ...p, conditionCount: e.target.value }))}
+                />
+              </label>
+              <label>
+                Medications
+                <input
+                  type="number"
+                  value={consInput.medicationCount}
+                  onChange={(e) => setConsInput((p) => ({ ...p, medicationCount: e.target.value }))}
+                />
+              </label>
+              <label>
+                Days Gap
+                <input
+                  type="number"
+                  value={consInput.daysSinceLastVisit}
+                  onChange={(e) => setConsInput((p) => ({ ...p, daysSinceLastVisit: e.target.value }))}
+                />
+              </label>
+            </div>
+
+            {consResult && (
+              <div className="mon-cons-result">
+                <span>
+                  <CheckCircle2 size={14} color="#16a34a" style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
+                  Active ({consResult.active_version}): Run 1 = <strong>{consResult.active_score_run_1}</strong> • Run 2 ={' '}
+                  <strong>{consResult.active_score_run_2}</strong> • Variance ={' '}
+                  <strong>{consResult.variance}</strong> ({consResult.active_level})
+                </span>
+                <span className="mon-cons-hist">
+                  Historical snapshots on same inputs — v1.0 Colab:{' '}
+                  <strong>{consResult.historical_scores?.v1_colab ?? 'N/A'}</strong> | v2.0 Uniform:{' '}
+                  <strong>{consResult.historical_scores?.v2_uniform ?? 'N/A'}</strong>
+                </span>
+              </div>
+            )}
+          </form>
+        </section>
+      )}
     </div>
   );
 }

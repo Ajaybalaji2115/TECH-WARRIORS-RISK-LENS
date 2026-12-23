@@ -55,8 +55,13 @@ import {
 } from './api/risklensApi';
 import AiClinicalLab from './components/AiClinicalLab';
 import AlertsCareTeamsPanel from './components/AlertsCareTeamsPanel';
+import DoctorPriorityQueue from './components/DoctorPriorityQueue';
 import IncomingRequestsPanel from './components/IncomingRequestsPanel';
 import LoginPage from './components/LoginPage';
+import LongitudinalMedicalHistory from './components/LongitudinalMedicalHistory';
+import MedicalRecordGovernance from './components/MedicalRecordGovernance';
+import AdminUserManagement from './components/AdminUserManagement';
+import SendNotificationPage from './components/SendNotificationPage';
 import PatientProfile360 from './components/PatientProfile360';
 import PatientSelectionPortal from './components/PatientSelectionPortal';
 import PlatformHelpChatbot from './components/PlatformHelpChatbot';
@@ -219,7 +224,6 @@ export default function App() {
   const [careOverviewData, setCareOverviewData] = useState(null);
   const [activeActor, setActiveActor] = useState(() => getStoredRbacActor());
   const [rbacInfo, setRbacInfo] = useState(null);
-  const [staffModalOpen, setStaffModalOpen] = useState(false);
 
   const [noteText, setNoteText] = useState('');
   const [extractingNote, setExtractingNote] = useState(false);
@@ -230,7 +234,7 @@ export default function App() {
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState('');
 
-  const perms = getPermissionsForRole(activeActor?.role || 'NURSE', rbacInfo);
+  const perms = getPermissionsForRole(activeActor?.role || 'PATIENT', rbacInfo);
 
   async function loadPatientTrend(patientCode) {
     if (!patientCode) {
@@ -269,23 +273,23 @@ export default function App() {
         ? selectionData.notifications
         : [];
       if (activeActor?.role === 'PATIENT') {
+        const careNotifs = Array.isArray(careOverview?.notifications) ? careOverview.notifications : [];
+        const seenIds = new Set(careNotifs.map((n) => n.id));
+        const merged = [...careNotifs, ...selectionNotifs.filter((n) => !seenIds.has(n.id))];
         setAlertCounts({
-          activeAlertsCount: (selectionData?.requests || []).filter((r) => r.status === 'PENDING').length,
-          unreadNotificationsCount: selectionData?.unreadCount ?? selectionNotifs.filter((n) => n.deliveryStatus !== 'READ').length,
+          activeAlertsCount: 0,
+          unreadNotificationsCount: merged.filter((n) => n.deliveryStatus !== 'READ').length,
         });
-        setNotifItems(selectionNotifs);
+        setNotifItems(merged);
         setNotifAlerts([]);
       } else if (careOverview?.kpis) {
-        const careNotifs = careOverview.notifications || [];
+        const careNotifs = Array.isArray(careOverview.notifications) ? careOverview.notifications : [];
         const seenIds = new Set(careNotifs.map((n) => n.id));
-        const mergedNotifs = [...selectionNotifs.filter((n) => !seenIds.has(n.id)), ...careNotifs];
+        const mergedNotifs = [...careNotifs, ...selectionNotifs.filter((n) => !seenIds.has(n.id))];
         const unreadMerged = mergedNotifs.filter((n) => n.deliveryStatus !== 'READ').length;
         setAlertCounts({
           activeAlertsCount: careOverview.kpis.activeAlertsCount ?? 0,
-          unreadNotificationsCount: Math.max(
-            careOverview.kpis.unreadNotificationsCount ?? 0,
-            unreadMerged
-          ),
+          unreadNotificationsCount: unreadMerged,
         });
         setNotifItems(mergedNotifs);
         setNotifAlerts((careOverview.alerts || []).filter((a) => a.status !== 'RESOLVED'));
@@ -298,16 +302,41 @@ export default function App() {
       setBackendOnline(true);
       setError('');
 
-      if (!activeResult && listData.length > 0) {
+      if (activeActor?.role === 'PATIENT') {
+        const ownCode = (activeActor.patientCode || '').toUpperCase();
+        const ownAssessment = ownCode
+          ? listData.find((a) => (a.patientCode || '').toUpperCase() === ownCode)
+          : null;
+        setActiveResult(ownAssessment || null);
+      } else if (activeActor?.role === 'DOCTOR') {
+        // Only auto-select an assessment if it belongs to one of this doctor's assigned patients
+        const myCodes = new Set(
+          (careOverview?.assignments || [])
+            .filter(
+              (a) =>
+                (activeActor.id && a.doctorId === activeActor.id) ||
+                (a.doctorName &&
+                  activeActor.fullName &&
+                  a.doctorName.toLowerCase() === activeActor.fullName.toLowerCase())
+            )
+            .map((a) => (a.patientCode || '').toUpperCase())
+        );
+        const ownDocAssessment = listData.find((a) =>
+          myCodes.has((a.patientCode || '').toUpperCase())
+        );
+        setActiveResult(ownDocAssessment || null);
+      } else if (!activeResult && listData.length > 0) {
         setActiveResult(listData[0]);
       }
 
       const targetCode =
-        preferredPatientCode ||
-        selectedPatientCode ||
-        alertsData[0]?.patientCode ||
-        masterList[0]?.patientCode ||
-        '';
+        activeActor?.role === 'PATIENT'
+          ? activeActor.patientCode || ''
+          : preferredPatientCode ||
+            selectedPatientCode ||
+            alertsData[0]?.patientCode ||
+            masterList[0]?.patientCode ||
+            '';
 
       if (targetCode && masterList.some((a) => a.patientCode === targetCode)) {
         setSelectedPatientCode(targetCode);
@@ -337,7 +366,17 @@ export default function App() {
     } else {
       setInitialLoaded(true);
     }
-  }, [activeActor?.role, activeActor?.fullName]);
+  }, [activeActor?.id, activeActor?.role, activeActor?.fullName, activeTab]);
+
+  useEffect(() => {
+    if (activeActor && activeActor.role === 'PATIENT') {
+      setForm((prev) => ({
+        ...prev,
+        patientName: activeActor.fullName || prev.patientName,
+        patientCode: activeActor.patientCode || prev.patientCode,
+      }));
+    }
+  }, [activeActor?.role, activeActor?.fullName, activeActor?.patientCode, activeTab]);
 
   useEffect(() => {
     if (activeActor && !isTabAllowedForRole(activeTab, activeActor.role)) {
@@ -452,28 +491,13 @@ export default function App() {
     }
   }
 
-  async function handleSelectRbacActor(user) {
-    if (!user) return;
-    const nextActor = {
-      id: user.id ?? 0,
-      fullName: user.fullName,
-      email: user.email || '',
-      role: user.role,
-      specialty: user.specialty || '',
-      authProvider: user.authProvider || 'STAFF_DIRECTORY',
-      picture: user.picture || null,
-    };
-    setActiveActor(nextActor);
-    setStoredRbacActor(nextActor);
-    setStaffModalOpen(false);
-    setError('');
-    if (!isTabAllowedForRole(activeTab, nextActor.role)) {
-      setActiveTab('dashboard');
-    }
-    await loadDashboard(searchQuery);
-  }
-
   function handleLoginSuccess(actor) {
+    setActiveResult(null);
+    setSelectedPatientCode('');
+    setAssessments([]);
+    setAllAssessments([]);
+    setRisingAlerts([]);
+    setPatientTrend(null);
     setActiveActor(actor);
     setStoredRbacActor(actor);
     if (actor?.rbac) {
@@ -490,10 +514,18 @@ export default function App() {
       // ignore GSI cleanup errors
     }
     clearStoredRbacActor();
+    setActiveResult(null);
+    setSelectedPatientCode('');
+    setAssessments([]);
+    setAllAssessments([]);
+    setRisingAlerts([]);
+    setPatientTrend(null);
     setActiveActor(null);
     setRbacInfo(null);
-    setStaffModalOpen(false);
     setNotifOpen(false);
+    setNotifItems([]);
+    setNotifAlerts([]);
+    setAlertCounts({ activeAlertsCount: 0, unreadNotificationsCount: 0 });
     setActiveTab('dashboard');
   }
 
@@ -590,7 +622,11 @@ export default function App() {
 
   const NAV_ITEMS = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'teamselect', label: 'Find Nurse & Doctor', icon: UserCheck },
+    { id: 'myhealth', label: 'My Health — Medical History', icon: HeartPulse },
+    { id: 'users', label: 'User Management', icon: Users },
+    { id: 'messages', label: 'Send Notification', icon: Bell },
+    { id: 'teamselect', label: 'Find Doctor', icon: UserCheck },
+    { id: 'governance', label: 'Medical Record Governance', icon: ShieldAlert },
     { id: 'calculator', label: 'Patient Assessment', icon: ClipboardList },
     { id: 'visualizations', label: 'Visualizations', icon: BarChart2 },
     {
@@ -609,13 +645,10 @@ export default function App() {
       badgeTone: 'teal',
     },
     {
-      id: 'alerts',
-      label: 'Alerts & Care Teams',
-      icon: Bell,
-      badge: alertCounts.activeAlertsCount > 0 ? alertCounts.activeAlertsCount : null,
-      badgeTone: 'danger',
+      id: 'profile',
+      label: 'Patient Profiles',
+      icon: UserCheck,
     },
-    { id: 'profile', label: 'Patient Profiles', icon: UserCheck },
     {
       id: 'ailab',
       label: 'AI Clinical Lab',
@@ -640,9 +673,25 @@ export default function App() {
       title: 'Clinical Risk Dashboard',
       sub: 'Overview of patient risk scores, active alerts, and LightGBM visualizations.',
     },
+    myhealth: {
+      title: 'My Health → My Medical History',
+      sub: 'View your multi-year diagnoses, chronological timeline, medications, reports & request corrections.',
+    },
+    users: {
+      title: 'Admin → User & Role Management',
+      sub: 'Create Admin and Doctor accounts, reset passwords, and manage active status. Patients self-register.',
+    },
+    messages: {
+      title: 'Send Notification',
+      sub: 'Send a targeted notification to a specific user or a common announcement to everyone.',
+    },
+    governance: {
+      title: 'Patient Management → Medical Record Governance',
+      sub: 'Manage explicit clinical access grants, clinician-patient associations, and immutable audit logs.',
+    },
     teamselect: {
-      title: 'Select Healthcare Team',
-      sub: 'Browse verified Nurse Care Managers & Doctors, confirm your team, and track multi-channel request updates.',
+      title: 'Select Doctor',
+      sub: 'Browse verified Doctors, submit assignment requests, and track multi-channel request updates.',
     },
     calculator: {
       title: 'Patient Clinical Assessment',
@@ -711,17 +760,9 @@ export default function App() {
       title: 'Physician Clinical Rounds',
       sub: 'Clinical decision-making: LightGBM diagnostics, recommendation approvals, drug safety & 90-day forecasts.',
     },
-    CARE_MANAGER: {
-      title: 'Care Coordination Hub',
-      sub: 'Team assignments, longitudinal care plans, follow-up tracking & proactive outreach.',
-    },
-    NURSE: {
-      title: 'Nurse Triage & Shift Monitoring',
-      sub: 'Bedside intake scoring, active alert acknowledgement & patient care notes.',
-    },
     PATIENT: {
       title: 'Patient Care Portal',
-      sub: 'Browse Nurse Care Managers and Doctors, manage your team requests, and view notifications.',
+      sub: 'Find an available Doctor, manage your requests, calculate your risk score, and view notifications.',
     },
   };
 
@@ -765,13 +806,6 @@ export default function App() {
           >
             <X size={18} />
           </button>
-        </div>
-
-        <div className="sidebar-role-banner">
-          <span className={`rbac-role-badge role-${activeActor.role}`}>{activeActor.role}</span>
-          <span>
-            {visibleNavItems.length} / {NAV_ITEMS.length} Role Pages
-          </span>
         </div>
 
         <nav className="sidebar-nav" aria-label="Primary navigation">
@@ -842,11 +876,10 @@ export default function App() {
           </div>
 
           <div className="dash-topbar-right">
-            <button
-              type="button"
+            <div
               className="rbac-topbar-btn"
-              onClick={() => setStaffModalOpen(true)}
-              title="Switch active staff role / RBAC identity"
+              style={{ cursor: 'default' }}
+              title="Signed-in account"
             >
               {activeActor.picture ? (
                 <img src={activeActor.picture} alt="" className="rbac-avatar-img" />
@@ -857,8 +890,7 @@ export default function App() {
               <span className={`rbac-role-badge role-${activeActor.role}`}>
                 {activeActor.role}
               </span>
-              <ChevronDown size={13} color="#64748b" />
-            </button>
+            </div>
             <button
               type="button"
               className="icon-btn"
@@ -879,16 +911,27 @@ export default function App() {
                   const next = !notifOpen;
                   setNotifOpen(next);
                   if (next) {
-                    const ov = await fetchCareTeamOverview().catch(() => null);
-                    if (ov) {
-                      setNotifItems(ov.notifications || []);
+                    const [ov, sel] = await Promise.all([
+                      fetchCareTeamOverview().catch(() => null),
+                      fetchScopedSelectionRequests().catch(() => null),
+                    ]);
+                    const careNotifs = Array.isArray(ov?.notifications) ? ov.notifications : [];
+                    const selNotifs = Array.isArray(sel?.notifications) ? sel.notifications : [];
+                    const seenIds = new Set(careNotifs.map((n) => n.id));
+                    const merged = [...careNotifs, ...selNotifs.filter((n) => !seenIds.has(n.id))];
+                    setNotifItems(merged);
+                    if (activeActor?.role === 'PATIENT') {
+                      setNotifAlerts([]);
+                      setAlertCounts({
+                        activeAlertsCount: 0,
+                        unreadNotificationsCount: merged.filter((n) => n.deliveryStatus !== 'READ').length,
+                      });
+                    } else if (ov) {
                       setNotifAlerts((ov.alerts || []).filter((a) => a.status !== 'RESOLVED'));
-                      if (ov.kpis) {
-                        setAlertCounts({
-                          activeAlertsCount: ov.kpis.activeAlertsCount ?? 0,
-                          unreadNotificationsCount: ov.kpis.unreadNotificationsCount ?? 0,
-                        });
-                      }
+                      setAlertCounts({
+                        activeAlertsCount: ov.kpis?.activeAlertsCount ?? 0,
+                        unreadNotificationsCount: merged.filter((n) => n.deliveryStatus !== 'READ').length,
+                      });
                     }
                   }
                 }}
@@ -995,32 +1038,38 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="notif-drawer-foot">
-                      <button
-                        type="button"
-                        className="new-assess-btn"
-                        style={{ width: '100%', justifyContent: 'center' }}
-                        onClick={() => {
-                          setNotifOpen(false);
-                          setActiveTab('alerts');
-                        }}
-                      >
-                        Open Alerts &amp; Care Teams →
-                      </button>
-                    </div>
+                    {(activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR') && (
+                      <div className="notif-drawer-foot">
+                        <button
+                          type="button"
+                          className="new-assess-btn"
+                          style={{ width: '100%', justifyContent: 'center' }}
+                          onClick={() => {
+                            setNotifOpen(false);
+                            setActiveTab('messages');
+                          }}
+                        >
+                          Send Notification →
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
             </div>
-            {activeResult && (
-              <div className="active-patient-chip">
-                <span>Active:</span>
-                <strong>{activeResult.patientName}</strong>
-                <span className={`risk-badge ${activeResult.riskLevel}`}>
-                  {activeResult.riskScore.toFixed(1)}
-                </span>
-              </div>
-            )}
+            {activeResult &&
+              (activeActor.role !== 'PATIENT' ||
+                (activeActor.patientCode &&
+                  (activeResult.patientCode || '').toUpperCase() ===
+                    activeActor.patientCode.toUpperCase())) && (
+                <div className="active-patient-chip">
+                  <span>Active:</span>
+                  <strong>{activeResult.patientName}</strong>
+                  <span className={`risk-badge ${activeResult.riskLevel}`}>
+                    {activeResult.riskScore.toFixed(1)}
+                  </span>
+                </div>
+              )}
             {isTabAllowedForRole('calculator', activeActor.role) && (
               <button
                 type="button"
@@ -1051,9 +1100,6 @@ export default function App() {
                     <span className={`rbac-role-badge role-${activeActor.role}`}>
                       {activeActor.role} WORKSPACE
                     </span>
-                    <span className="field-tag">
-                      {visibleNavItems.length} Dedicated Pages
-                    </span>
                   </div>
                   <h3>
                     Welcome, {activeActor.fullName}
@@ -1064,11 +1110,14 @@ export default function App() {
                 <div className="role-hero-actions">
                   {activeActor.role === 'ADMIN' && (
                     <>
-                      <button type="button" className="preset-btn" onClick={() => setActiveTab('alerts')}>
-                        Manage Roles &amp; Thresholds →
+                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('users')}>
+                        Create Admin / Doctor →
                       </button>
-                      <button type="button" className="new-assess-btn" onClick={() => setActiveTab('monitoring')}>
-                        Model &amp; Fairness →
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('governance')}>
+                        Medical Record Governance →
+                      </button>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('messages')}>
+                        Send Notification →
                       </button>
                     </>
                   )}
@@ -1084,6 +1133,9 @@ export default function App() {
                   )}
                   {activeActor.role === 'CARE_MANAGER' && (
                     <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('profile')}>
+                        Patient 360 → Medical History →
+                      </button>
                       <button type="button" className="preset-btn" onClick={() => setActiveTab('trend')}>
                         Rising Risk Trends ({risingAlerts.length}) →
                       </button>
@@ -1094,6 +1146,9 @@ export default function App() {
                   )}
                   {activeActor.role === 'NURSE' && (
                     <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('profile')}>
+                        Assigned Patients 360 →
+                      </button>
                       <button type="button" className="preset-btn" onClick={() => setActiveTab('alerts')}>
                         Alert Queue ({alertCounts.activeAlertsCount}) →
                       </button>
@@ -1104,11 +1159,14 @@ export default function App() {
                   )}
                   {activeActor.role === 'PATIENT' && (
                     <>
+                      <button type="button" className="preset-btn" onClick={() => setActiveTab('myhealth')}>
+                        My Medical History →
+                      </button>
                       <button type="button" className="preset-btn" onClick={() => setActiveTab('conversation')}>
                         AI Record Assistant →
                       </button>
                       <button type="button" className="new-assess-btn" onClick={() => setActiveTab('teamselect')}>
-                        Find Nurse &amp; Doctor →
+                        Find Doctor →
                       </button>
                     </>
                   )}
@@ -1443,14 +1501,32 @@ export default function App() {
               {(activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR') && (
                 <>
                   {activeActor.role === 'DOCTOR' && (
-                    <IncomingRequestsPanel
-                      activeActor={activeActor}
-                      onOpenPatientProfile={(code) => {
-                        handleSelectPatientCode(code);
-                        setActiveTab('profile');
-                      }}
-                      onChanged={() => loadDashboard(searchQuery)}
-                    />
+                    <>
+                      <IncomingRequestsPanel
+                        activeActor={activeActor}
+                        onOpenPatientProfile={(code) => {
+                          handleSelectPatientCode(code);
+                          setActiveTab('profile');
+                        }}
+                        onChanged={() => loadDashboard(searchQuery)}
+                      />
+
+                      <DoctorPriorityQueue
+                        refreshTrigger={stats.totalAssessments + alertCounts.activeAlertsCount}
+                        onOpenProfile={(code) => {
+                          handleSelectPatientCode(code);
+                          setActiveTab('profile');
+                        }}
+                        onOpenRecommendations={(code) => {
+                          handleSelectPatientCode(code);
+                          setActiveTab('recommendations');
+                        }}
+                        onOpenAiLab={(code) => {
+                          handleSelectPatientCode(code);
+                          setActiveTab('ailab');
+                        }}
+                      />
+                    </>
                   )}
                   <section className="card ai-briefing-card">
                     <div className="card-header" style={{ marginBottom: briefing ? '0.75rem' : 0 }}>
@@ -1690,12 +1766,17 @@ export default function App() {
               <div className="form-grid">
                 <div className="field">
                   <label>
-                    Patient Name <span className="field-tag">REQUIRED</span>
+                    Patient Name{' '}
+                    <span className="field-tag">
+                      {activeActor.role === 'PATIENT' ? 'LOCKED TO YOU' : 'REQUIRED'}
+                    </span>
                   </label>
                   <input
                     name="patientName"
-                    value={form.patientName}
+                    value={activeActor.role === 'PATIENT' ? (activeActor.fullName || form.patientName) : form.patientName}
                     onChange={handleChange}
+                    readOnly={activeActor.role === 'PATIENT'}
+                    style={activeActor.role === 'PATIENT' ? { background: '#f1f5f9', cursor: 'not-allowed', color: '#334155', fontWeight: 600 } : undefined}
                     placeholder="e.g. Priya Menon"
                     required
                   />
@@ -1703,12 +1784,17 @@ export default function App() {
 
                 <div className="field">
                   <label>
-                    Patient ID <span className="field-tag">OPTIONAL</span>
+                    Patient ID{' '}
+                    <span className="field-tag">
+                      {activeActor.role === 'PATIENT' ? 'LOCKED TO YOU' : 'OPTIONAL'}
+                    </span>
                   </label>
                   <input
                     name="patientCode"
-                    value={form.patientCode}
+                    value={activeActor.role === 'PATIENT' ? (activeActor.patientCode || form.patientCode) : form.patientCode}
                     onChange={handleChange}
+                    readOnly={activeActor.role === 'PATIENT'}
+                    style={activeActor.role === 'PATIENT' ? { background: '#f1f5f9', cursor: 'not-allowed', color: '#334155', fontWeight: 600 } : undefined}
                     placeholder="Auto-generated if blank"
                   />
                 </div>
@@ -1906,6 +1992,10 @@ export default function App() {
                       {activeResult.conditionCount} conditions •{' '}
                       {activeResult.medicationCount} meds
                     </div>
+                    <div className="meta-sub" style={{ marginTop: '0.25rem', fontSize: '0.76rem' }}>
+                      Model: <strong>{activeResult.modelName || 'LightGBM v3.0-monotonic'}</strong> •{' '}
+                      Basis: LACE Utilization &amp; Polypharmacy Counts
+                    </div>
                   </div>
                 </div>
 
@@ -2039,7 +2129,7 @@ export default function App() {
         {effectiveTab === 'alerts' && (
         <AlertsCareTeamsPanel
           activeActor={activeActor}
-          onSwitchActor={handleSelectRbacActor}
+          onSwitchActor={handleLogout}
           onOpenPatientProfile={(code) => {
             setSelectedPatientCode(code);
             loadPatientTrend(code);
@@ -2058,11 +2148,34 @@ export default function App() {
         />
         )}
 
+        {effectiveTab === 'myhealth' && activeActor.role === 'PATIENT' && (
+        <LongitudinalMedicalHistory
+          patientCode={activeActor.patientCode || 'RL-1042'}
+          activeActor={activeActor}
+        />
+        )}
+
+        {effectiveTab === 'users' && activeActor.role === 'ADMIN' && (
+        <AdminUserManagement activeActor={activeActor} />
+        )}
+
+        {effectiveTab === 'messages' && (activeActor.role === 'ADMIN' || activeActor.role === 'DOCTOR') && (
+        <SendNotificationPage
+          activeActor={activeActor}
+          onSent={() => loadDashboard(searchQuery)}
+        />
+        )}
+
+        {effectiveTab === 'governance' && activeActor.role === 'ADMIN' && (
+        <MedicalRecordGovernance activeActor={activeActor} />
+        )}
+
         {effectiveTab === 'profile' && (
         <PatientProfile360
           patients={uniquePatients}
           patientCode={selectedPatientCode || uniquePatients[0]?.patientCode || ''}
           perms={perms}
+          activeActor={activeActor}
           onSelectPatientCode={(code) => handleSelectPatientCode(code)}
           onBackToPatients={() =>
             setActiveTab(isTabAllowedForRole('history', activeActor.role) ? 'history' : 'dashboard')
@@ -2108,6 +2221,7 @@ export default function App() {
 
         {effectiveTab === 'conversation' && (
         <RecordConversationPanel
+          activeActor={activeActor}
           activePatient={activeResult}
           patients={uniquePatients}
           perms={perms}
@@ -2120,7 +2234,7 @@ export default function App() {
 
         {effectiveTab === 'monitoring' &&
           (perms.MODEL_MONITORING_VIEW ? (
-            <ModelMonitoringDashboard />
+            <ModelMonitoringDashboard onRescored={() => loadDashboard(searchQuery)} />
           ) : (
             <section className="card rbac-restricted-card">
               <div className="rbac-restricted-icon">
@@ -2139,10 +2253,10 @@ export default function App() {
               <button
                 type="button"
                 className="new-assess-btn"
-                onClick={() => setStaffModalOpen(true)}
+                onClick={handleLogout}
               >
-                <Shield size={15} />
-                Switch Staff Role
+                <LogOut size={15} />
+                Sign In with Authorized Account
               </button>
             </section>
           ))}
@@ -2261,114 +2375,6 @@ export default function App() {
         )}
         </main>
       </div>
-
-      {staffModalOpen && (
-        <div
-          className="rbac-modal-backdrop"
-          onClick={() => setStaffModalOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Staff Login and Role Switcher"
-        >
-          <div className="rbac-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="rbac-modal-head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <div className="rbac-shield-icon">
-                  <Shield size={18} color="#0f766e" />
-                </div>
-                <div>
-                  <h3>Staff Sign-In &amp; Role Switcher (RBAC)</h3>
-                  <p>
-                    Select a staff profile to enforce permissions across all pages and APIs.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setStaffModalOpen(false)}
-                aria-label="Close role switcher"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="rbac-modal-body">
-              <div className="rbac-staff-grid">
-                {(rbacInfo?.users?.length
-                  ? rbacInfo.users
-                  : [
-                      { id: 1, fullName: 'Admin Coordinator', role: 'ADMIN', specialty: 'Clinical Operations', email: 'admin@risklens.health' },
-                      { id: 2, fullName: 'Dr. Karthik S', role: 'DOCTOR', specialty: 'Cardiology', email: 'karthik.s@risklens.health' },
-                      { id: 3, fullName: 'Nurse Divya R', role: 'NURSE', specialty: 'Chronic Care Monitoring', email: 'divya.r@risklens.health' },
-                      { id: 4, fullName: 'Arun P', role: 'CARE_MANAGER', specialty: 'Care Coordination', email: 'arun.p@risklens.health' },
-                    ]
-                ).map((u) => {
-                  const isCurrent =
-                    u.fullName === activeActor.fullName && u.role === activeActor.role;
-                  return (
-                    <button
-                      key={u.id}
-                      type="button"
-                      className={`rbac-staff-card ${isCurrent ? 'active' : ''}`}
-                      onClick={() => handleSelectRbacActor(u)}
-                    >
-                      <div className="rbac-staff-top">
-                        <strong>{u.fullName}</strong>
-                        <span className={`rbac-role-badge role-${u.role}`}>{u.role}</span>
-                      </div>
-                      <div className="rbac-staff-meta">
-                        {u.specialty || 'Clinical Staff'} • {u.email}
-                      </div>
-                      <div className="rbac-staff-foot">
-                        {isCurrent ? 'Active Session' : 'Sign In as Role →'}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="rbac-modal-perms">
-                <div className="rbac-dir-title">
-                  Accessible Pages for {activeActor.role} ({(ROLE_ALLOWED_TABS[activeActor.role] || []).length} / {NAV_ITEMS.length})
-                </div>
-                <div className="rbac-perm-pills" style={{ marginBottom: '0.65rem' }}>
-                  {NAV_ITEMS.map((item) => {
-                    const allowed = isTabAllowedForRole(item.id, activeActor.role);
-                    return (
-                      <span
-                        key={item.id}
-                        className={`rbac-perm-pill ${allowed ? 'allow' : 'deny'}`}
-                      >
-                        {allowed ? '✓' : '🔒'} {item.label}
-                      </span>
-                    );
-                  })}
-                </div>
-                <div className="rbac-dir-title">
-                  Active Role Permissions ({activeActor.role})
-                </div>
-                <div className="rbac-perm-pills">
-                  {Object.entries(perms).map(([key, allowed]) => (
-                    <span
-                      key={key}
-                      className={`rbac-perm-pill ${allowed ? 'allow' : 'deny'}`}
-                    >
-                      {allowed ? '✓' : '🔒'} {key.replaceAll('_', ' ')}
-                    </span>
-                  ))}
-                </div>
-                <div style={{ marginTop: '0.85rem', display: 'flex', justifyContent: 'flex-end' }}>
-                  <button type="button" className="preset-btn" onClick={handleLogout}>
-                    <LogOut size={13} style={{ verticalAlign: 'text-bottom', marginRight: '0.3rem' }} />
-                    Sign Out to Login Screen
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       <PlatformHelpChatbot activeActor={activeActor} onNavigateTab={setActiveTab} />
     </div>

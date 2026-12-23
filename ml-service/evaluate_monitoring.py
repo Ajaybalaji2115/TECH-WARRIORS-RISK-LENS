@@ -22,7 +22,31 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_PATH = BASE_DIR / "data" / "risklens_training_10k.csv"
 MODEL_PATH = BASE_DIR / "model" / "risklens_model.pkl"
 BACKUP_PATH = BASE_DIR / "model" / "risklens_model_colab_backup.pkl"
+V2_BACKUP_PATH = BASE_DIR / "model" / "risklens_model_v2_uniform_backup.pkl"
 MONITORING_PATH = BASE_DIR / "model" / "monitoring_report.json"
+
+RECOMMENDED_FUTURE_PARAMETERS = [
+    {
+        "category": "Vital Signs",
+        "parameters": ["Systolic / Diastolic BP (mmHg)", "Resting Heart Rate (bpm)", "SpO2 Oxygen Saturation (%)", "BMI"],
+        "clinical_impact": "Separates hemodynamically unstable patients from stable patients with identical visit/condition counts.",
+    },
+    {
+        "category": "Lab Biomarkers",
+        "parameters": ["HbA1c (%)", "eGFR / Serum Creatinine", "NT-proBNP / Troponin", "Hemoglobin (g/dL)"],
+        "clinical_impact": "Captures organ dysfunction (renal, cardiac, glycemic control) beyond diagnosis count alone.",
+    },
+    {
+        "category": "Comorbidity & Utilization Severity",
+        "parameters": ["Charlson Comorbidity Index", "ED Visits vs Routine Outpatient Split", "Index Hospital Length of Stay (days)", "Missed Appointments Count"],
+        "clinical_impact": "Prevents treating routine preventive outpatient checkups as equivalent to emergency exacerbations.",
+    },
+    {
+        "category": "Social & Adherence Factors",
+        "parameters": ["Medication Possession Ratio / Adherence (%)", "Living Alone / Caregiver Support Flag"],
+        "clinical_impact": "Explains post-discharge readmission vulnerability when clinical counts match.",
+    },
+]
 
 FEATURES = [
     "AGE",
@@ -180,12 +204,29 @@ def compute_monitoring_report() -> dict:
             }
         )
 
-    for fold_idx, fold_acc in enumerate(cv_acc, start=1):
-        pass
+    if V2_BACKUP_PATH.exists():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            v2_bundle = joblib.load(V2_BACKUP_PATH)
+        v2_model = v2_bundle["model"]
+        v2_pred = v2_model.predict(X_test)
+        v2_prob = v2_model.predict_proba(X_test)[:, 1]
+        version_history.append(
+            {
+                "version": "v2.0 (Uniform 20k)",
+                "dataset_size": "20,000 rows",
+                "accuracy": round(float(accuracy_score(y_test, v2_pred)), 4),
+                "precision": round(float(precision_score(y_test, v2_pred, zero_division=0)), 4),
+                "recall": round(float(recall_score(y_test, v2_pred, zero_division=0)), 4),
+                "f1_score": round(float(f1_score(y_test, v2_pred, zero_division=0)), 4),
+                "roc_auc": round(float(roc_auc_score(y_test, v2_prob)), 4),
+                "pr_auc": round(float(average_precision_score(y_test, v2_prob)), 4),
+            }
+        )
 
     version_history.append(
         {
-            "version": "v2.0 (20k Clinical Cohort)",
+            "version": "v3.0 (24k Monotonic Clinical)",
             "dataset_size": f"{len(df):,} rows",
             "accuracy": round(acc, 4),
             "precision": round(prec, 4),
@@ -207,13 +248,61 @@ def compute_monitoring_report() -> dict:
             "max": round(float(np.max(col)), 4),
         }
 
+    monotone_map = dict(zip(FEATURES, current_bundle.get("monotone_constraints", [1, 1, 1, 1, 1, 0, 0, 0])))
+    imp_map = {feat: int(imp) for feat, imp in zip(FEATURES, model.feature_importances_)}
+
     report = {
         "active_model": {
-            "version": "v2.0 (20k Clinical Cohort)",
+            "version": "v3.0-monotonic (24k Clinical Cohort)",
             "model_type": type(model).__name__,
             "n_estimators": int(getattr(model, "n_estimators", 0)),
             "train_rows": int(len(X_train)),
             "test_rows": int(len(X_test)),
+        },
+        "model_blueprint": {
+            "model_version": current_bundle.get("model_version", "v3.0-monotonic"),
+            "prediction_basis": (
+                "LACE-aligned Gradient Boosted Decision Trees (LGBMClassifier) predicting 30/90-day elevated health risk "
+                "from utilization frequency, prior hospitalizations, multimorbidity count, polypharmacy count, encounter gap, and demographics."
+            ),
+            "consistency_root_causes": [
+                {
+                    "title": "Model Version Drift (v1.0 Colab vs v2.0/v3.0)",
+                    "detail": (
+                        "Historical MySQL assessments (e.g., Priya Menon 73.8) were computed on Dec 07 using the ~90-row Colab v1.0 model "
+                        "and cached in the database. Rescoring the exact same inputs under v2.0 returned 63.93 (-9.88 pts). "
+                        "Re-scoring all stored rows to v3.0-monotonic eliminates historical score mismatches."
+                    ),
+                },
+                {
+                    "title": "Uniform Midpoint SHAP Inversion (Fixed in v3.0)",
+                    "detail": (
+                        "In v2.0, training features were sampled uniformly (inpatients 0–5, visits 0–20) so 2 inpatient stays fell below the 2.5 midpoint "
+                        "and yielded a negative SHAP (-0.402, decreasing risk). v3.0 uses zero-anchored cohorts + monotonic LightGBM constraints (+1) so hospitalizations "
+                        "and chronic conditions strictly increase predicted risk."
+                    ),
+                },
+                {
+                    "title": "Missing Physiological & Lab Context (v4.0 Roadmap)",
+                    "detail": (
+                        "The current 8-feature model measures utilization/counts only (no BP, HbA1c, eGFR, or Charlson weights). "
+                        "Two clinically distinct patients can look similar on counts alone unless vitals/labs are added."
+                    ),
+                },
+            ],
+            "active_parameters": [
+                {
+                    "feature": feat,
+                    "importance": imp_map[feat],
+                    "monotone_constraint": monotone_map[feat],
+                    "role": (
+                        "Increases risk monotonically (+1)" if monotone_map[feat] == 1
+                        else ("Bimodal post-discharge (<=14d) & care-gap (>=180d)" if feat == "DAYS_SINCE_LAST_VISIT" else "Demographic fairness parity attribute (unweighted)")
+                    ),
+                }
+                for feat in FEATURES
+            ],
+            "recommended_future_parameters": RECOMMENDED_FUTURE_PARAMETERS,
         },
         "metrics": {
             "accuracy": round(acc, 4),

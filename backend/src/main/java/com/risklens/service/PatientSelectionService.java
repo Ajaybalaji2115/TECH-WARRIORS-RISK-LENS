@@ -42,16 +42,75 @@ public class PatientSelectionService {
         this.alertsCareTeamService = alertsCareTeamService;
     }
 
+    public static final int MAX_PATIENTS_PER_DOCTOR = 15;
+
+    private int countAssignedPatientsForDoctor(CareUser doctor) {
+        if (doctor == null) return 0;
+        Set<String> codes = new HashSet<>();
+        for (CareTeamAssignment a : assignmentRepository.findAllByOrderByUpdatedAtDesc()) {
+            if (a.getPatientCode() == null || a.getPatientCode().isBlank()) continue;
+            boolean matchId = doctor.getId() != null && Objects.equals(doctor.getId(), a.getDoctorId());
+            boolean matchName = doctor.getFullName() != null
+                    && a.getDoctorName() != null
+                    && doctor.getFullName().trim().equalsIgnoreCase(a.getDoctorName().trim());
+            if (matchId || matchName) {
+                codes.add(a.getPatientCode().trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        return codes.size();
+    }
+
+    private Map<String, Object> toDoctorDirectoryEntry(CareUser doctor) {
+        int assignedCount = countAssignedPatientsForDoctor(doctor);
+        boolean active = "ACTIVE".equalsIgnoreCase(doctor.getStatus());
+        String availStatus = doctor.getAvailabilityStatus() != null && !doctor.getAvailabilityStatus().isBlank()
+                ? doctor.getAvailabilityStatus().trim().toUpperCase(Locale.ROOT)
+                : "AVAILABLE";
+        boolean markedAvailable = "AVAILABLE".equals(availStatus);
+        boolean hasCapacity = assignedCount < MAX_PATIENTS_PER_DOCTOR;
+        boolean available = active && markedAvailable && hasCapacity;
+
+        String unavailableReason = null;
+        if (!active) {
+            unavailableReason = "Doctor account is inactive.";
+        } else if (!markedAvailable) {
+            unavailableReason = "Currently not available (" + availStatus.replace('_', ' ') + ").";
+        } else if (!hasCapacity) {
+            unavailableReason = "At full capacity (" + assignedCount + "/" + MAX_PATIENTS_PER_DOCTOR + " patients).";
+        }
+
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", doctor.getId());
+        map.put("fullName", doctor.getFullName());
+        map.put("role", doctor.getRole());
+        map.put("specialty", doctor.getSpecialty());
+        map.put("email", doctor.getEmail());
+        map.put("experienceYears", doctor.getExperienceYears());
+        map.put("availabilityStatus", availStatus);
+        map.put("bio", doctor.getBio());
+        map.put("phoneNumber", doctor.getPhoneNumber());
+        map.put("assignedPatientsCount", assignedCount);
+        map.put("maxPatients", MAX_PATIENTS_PER_DOCTOR);
+        map.put("remainingSlots", Math.max(0, MAX_PATIENTS_PER_DOCTOR - assignedCount));
+        map.put("available", available);
+        map.put("unavailableReason", unavailableReason);
+        return map;
+    }
+
     public Map<String, Object> listAuthorizedProfessionals() {
         alertsCareTeamService.seedDefaultStaffIfEmpty();
-        List<CareUser> nurses = new ArrayList<>();
-        nurses.addAll(userRepository.findByRoleOrderByFullNameAsc("NURSE"));
-        nurses.addAll(userRepository.findByRoleOrderByFullNameAsc("CARE_MANAGER"));
-        List<CareUser> doctors = userRepository.findByRoleOrderByFullNameAsc("DOCTOR");
+        List<Map<String, Object>> allDoctors = userRepository.findByRoleOrderByFullNameAsc("DOCTOR").stream()
+                .map(this::toDoctorDirectoryEntry)
+                .toList();
+        List<Map<String, Object>> availableDoctors = allDoctors.stream()
+                .filter(d -> Boolean.TRUE.equals(d.get("available")))
+                .toList();
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("nurseCareManagers", nurses);
-        out.put("doctors", doctors);
+        out.put("nurseCareManagers", Collections.emptyList());
+        out.put("doctors", availableDoctors);
+        out.put("allDoctors", allDoctors);
+        out.put("maxPatientsPerDoctor", MAX_PATIENTS_PER_DOCTOR);
         return out;
     }
 
@@ -64,29 +123,26 @@ public class PatientSelectionService {
             Long doctorId,
             String requestNote
     ) {
-        if (nurseId == null || doctorId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Both a Nurse Care Manager and a Doctor must be selected.");
+        if (doctorId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A Doctor must be selected.");
         }
         String patientCode = (patientCodeRaw != null && !patientCodeRaw.isBlank())
                 ? patientCodeRaw.trim().toUpperCase()
                 : "RL-1042";
 
-        CareUser nurse = userRepository.findById(nurseId)
-                .filter(u -> "NURSE".equalsIgnoreCase(u.getRole()) || "CARE_MANAGER".equalsIgnoreCase(u.getRole()))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected Nurse Care Manager not found."));
-
         CareUser doctor = userRepository.findById(doctorId)
                 .filter(u -> "DOCTOR".equalsIgnoreCase(u.getRole()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected Doctor not found."));
 
-        List<String> activeStatuses = List.of("PENDING", "ACCEPTED");
-        if (selectionRepository.findFirstByPatientCodeIgnoreCaseAndProfessionalIdAndStatusIn(
-                patientCode, nurse.getId(), activeStatuses).isPresent()) {
+        Map<String, Object> info = toDoctorDirectoryEntry(doctor);
+        if (!Boolean.TRUE.equals(info.get("available"))) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "An active assignment request already exists for " + nurse.getFullName() + "."
+                    doctor.getFullName() + " is not available. " + String.valueOf(info.getOrDefault("unavailableReason", ""))
             );
         }
+
+        List<String> activeStatuses = List.of("PENDING", "ACCEPTED");
         if (selectionRepository.findFirstByPatientCodeIgnoreCaseAndProfessionalIdAndStatusIn(
                 patientCode, doctor.getId(), activeStatuses).isPresent()) {
             throw new ResponseStatusException(
@@ -134,27 +190,20 @@ public class PatientSelectionService {
                 ? requestNote.trim()
                 : "Patient requested primary care team onboarding.";
 
-        PatientSelectionRequest nurseReq = createRequestEntity(
-                patientCode, patientName, patientEmail, patientPhone, latest, nurse, note
-        );
         PatientSelectionRequest doctorReq = createRequestEntity(
                 patientCode, patientName, patientEmail, patientPhone, latest, doctor, note
         );
-
-        nurseReq = selectionRepository.save(nurseReq);
         doctorReq = selectionRepository.save(doctorReq);
 
         recordHistory(patientCode, patientName, "SELECTION_REQUESTED", patientName + " (PATIENT)",
-                "Submitted independent care team requests to " + nurse.getFullName() + " (" + nurse.getRole() + ") and " + doctor.getFullName() + " (DOCTOR).");
+                "Submitted assignment request to " + doctor.getFullName() + " (DOCTOR).");
 
-        // Multi-channel notifications (In-App + Email + SMS) to Nurse Care Manager & Doctor
-        notifyProfessionalNewRequest(nurse, nurseReq);
+        // Multi-channel notifications (In-App + Email + SMS) to Doctor
         notifyProfessionalNewRequest(doctor, doctorReq);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("nurseRequest", nurseReq);
         out.put("doctorRequest", doctorReq);
-        out.put("message", "Submitted independent assignment requests to " + nurse.getFullName() + " and " + doctor.getFullName() + ".");
+        out.put("message", "Submitted assignment request to " + doctor.getFullName() + ".");
         return out;
     }
 
@@ -174,9 +223,12 @@ public class PatientSelectionService {
                     .filter(r -> r.getPatientCode().equalsIgnoreCase(targetCode))
                     .toList();
             List<AppNotification> myNotifs = allNotifs.stream()
-                    .filter(n -> "PATIENT".equalsIgnoreCase(n.getRecipientRole())
-                            && (n.getPatientCode().equalsIgnoreCase(targetCode)
-                                || (userName != null && n.getRecipientName().equalsIgnoreCase(userName.trim()))))
+                    .filter(n -> "ALL".equalsIgnoreCase(n.getRecipientRole())
+                            || "BROADCAST".equalsIgnoreCase(n.getRecipientRole())
+                            || ("PATIENT".equalsIgnoreCase(n.getRecipientRole())
+                                && (n.getPatientCode().equalsIgnoreCase(targetCode)
+                                    || (userId != null && Objects.equals(n.getRecipientUserId(), userId))
+                                    || (userName != null && n.getRecipientName().equalsIgnoreCase(userName.trim())))))
                     .toList();
             Optional<CareTeamAssignment> team = assignmentRepository.findByPatientCodeIgnoreCase(targetCode);
 
@@ -185,11 +237,11 @@ public class PatientSelectionService {
             out.put("requests", mine);
             out.put("selectedTeam", team.orElse(null));
             out.put("notifications", myNotifs);
-            out.put("unreadCount", myNotifs.stream().filter(n -> "SENT".equalsIgnoreCase(n.getDeliveryStatus())).count());
+            out.put("unreadCount", myNotifs.stream().filter(n -> !"READ".equalsIgnoreCase(n.getDeliveryStatus())).count());
             return out;
         }
 
-        if (role == CareRole.NURSE || role == CareRole.CARE_MANAGER || role == CareRole.DOCTOR) {
+        if (role == CareRole.DOCTOR) {
             CareUser staffUser = resolveStaffUser(userId, userName);
             List<PatientSelectionRequest> mine = allRequests.stream()
                     .filter(r -> (staffUser != null && Objects.equals(r.getProfessionalId(), staffUser.getId()))
@@ -202,7 +254,9 @@ public class PatientSelectionService {
                     .filter(r -> "ACCEPTED".equalsIgnoreCase(r.getStatus()))
                     .toList();
             List<AppNotification> myNotifs = allNotifs.stream()
-                    .filter(n -> (staffUser != null && Objects.equals(n.getRecipientUserId(), staffUser.getId()))
+                    .filter(n -> "ALL".equalsIgnoreCase(n.getRecipientRole())
+                            || "BROADCAST".equalsIgnoreCase(n.getRecipientRole())
+                            || (staffUser != null && Objects.equals(n.getRecipientUserId(), staffUser.getId()))
                             || (userName != null && n.getRecipientName().equalsIgnoreCase(userName.trim())))
                     .toList();
 
@@ -211,17 +265,25 @@ public class PatientSelectionService {
             out.put("assignedPatients", assignedPatients);
             out.put("allMyRequests", mine);
             out.put("notifications", myNotifs);
-            out.put("unreadCount", myNotifs.stream().filter(n -> "SENT".equalsIgnoreCase(n.getDeliveryStatus())).count());
+            out.put("unreadCount", myNotifs.stream().filter(n -> !"READ".equalsIgnoreCase(n.getDeliveryStatus())).count());
             return out;
         }
 
-        // ADMIN view
+        // ADMIN view: only notifications addressed to this Admin or common broadcasts
+        CareUser adminUser = resolveStaffUser(userId, userName);
+        List<AppNotification> adminNotifs = allNotifs.stream()
+                .filter(n -> "ALL".equalsIgnoreCase(n.getRecipientRole())
+                        || "BROADCAST".equalsIgnoreCase(n.getRecipientRole())
+                        || (adminUser != null && Objects.equals(n.getRecipientUserId(), adminUser.getId()))
+                        || ("ADMIN".equalsIgnoreCase(n.getRecipientRole())
+                            && userName != null && n.getRecipientName().equalsIgnoreCase(userName.trim())))
+                .toList();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("incomingRequests", allRequests.stream().filter(r -> "PENDING".equalsIgnoreCase(r.getStatus())).toList());
         out.put("assignedPatients", allRequests.stream().filter(r -> "ACCEPTED".equalsIgnoreCase(r.getStatus())).toList());
         out.put("allMyRequests", allRequests);
-        out.put("notifications", allNotifs);
-        out.put("unreadCount", allNotifs.stream().filter(n -> "SENT".equalsIgnoreCase(n.getDeliveryStatus())).count());
+        out.put("notifications", adminNotifs);
+        out.put("unreadCount", adminNotifs.stream().filter(n -> !"READ".equalsIgnoreCase(n.getDeliveryStatus())).count());
         return out;
     }
 
@@ -260,6 +322,18 @@ public class PatientSelectionService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Decision must be ACCEPTED or REJECTED.");
         }
 
+        // Enforce 15-patient maximum before accepting
+        if ("ACCEPTED".equals(decision) && "DOCTOR".equalsIgnoreCase(req.getProfessionalRole())) {
+            CareUser doc = userRepository.findById(req.getProfessionalId()).orElse(null);
+            if (doc != null && countAssignedPatientsForDoctor(doc) >= MAX_PATIENTS_PER_DOCTOR) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Cannot accept patient: " + doc.getFullName() + " has already reached the maximum limit of "
+                                + MAX_PATIENTS_PER_DOCTOR + " patients."
+                );
+            }
+        }
+
         req.setStatus(decision);
         req.setResponseNote(responseNote != null && !responseNote.isBlank()
                 ? responseNote.trim()
@@ -267,7 +341,7 @@ public class PatientSelectionService {
         req.setRespondedAt(Instant.now());
         PatientSelectionRequest saved = selectionRepository.save(req);
 
-        // If ACCEPTED, sync CareTeamAssignment for the patient
+        // ONLY after ACCEPTED is the patient assigned to that doctor
         if ("ACCEPTED".equals(decision)) {
             CareTeamAssignment assignment = assignmentRepository.findByPatientCodeIgnoreCase(req.getPatientCode())
                     .orElseGet(CareTeamAssignment::new);
@@ -357,6 +431,35 @@ public class PatientSelectionService {
     }
 
     private void notifyProfessionalNewRequest(CareUser pro, PatientSelectionRequest req) {
+        StringBuilder details = new StringBuilder();
+        details.append("Hello ").append(pro.getFullName()).append(",\n\n");
+        details.append("A new patient has requested you as their Doctor on RiskLens:\n\n");
+        details.append("Patient Details:\n");
+        details.append("- Name: ").append(req.getPatientName()).append("\n");
+        details.append("- Patient Code: ").append(req.getPatientCode()).append("\n");
+        if (req.getPatientEmail() != null && !req.getPatientEmail().isBlank()) {
+            details.append("- Email: ").append(req.getPatientEmail()).append("\n");
+        }
+        if (req.getPatientPhone() != null && !req.getPatientPhone().isBlank()) {
+            details.append("- Phone: ").append(req.getPatientPhone()).append("\n");
+        }
+        if (req.getPatientAge() != null) {
+            details.append("- Age: ").append(req.getPatientAge()).append("\n");
+        }
+        if (req.getPatientGender() != null && !req.getPatientGender().isBlank()) {
+            details.append("- Gender: ").append(req.getPatientGender()).append("\n");
+        }
+        if (req.getPatientRiskScore() != null) {
+            details.append("- Latest Risk Score: ")
+                    .append(String.format("%.1f", req.getPatientRiskScore()))
+                    .append(" (").append(req.getPatientRiskLevel() != null ? req.getPatientRiskLevel() : "N/A").append(")\n");
+        }
+        details.append("- Message: ").append(req.getRequestNote()).append("\n\n");
+        details.append("Please sign in to your RiskLens Doctor dashboard to Accept or Reject this request.");
+
+        String riskSummary = req.getPatientRiskScore() != null
+                ? " | Risk " + String.format("%.1f", req.getPatientRiskScore()) + " (" + req.getPatientRiskLevel() + ")"
+                : "";
         dispatcher.dispatchAllChannels(
                 pro.getId(),
                 pro.getFullName(),
@@ -365,12 +468,10 @@ public class PatientSelectionService {
                 pro.getPhoneNumber(),
                 req.getPatientCode(),
                 req.getPatientName(),
-                "New patient selection request from " + req.getPatientName() + " (" + req.getPatientCode() + ").",
-                "RiskLens Assignment Request: " + req.getPatientName(),
-                "Hello " + pro.getFullName() + ",\n\n"
-                        + req.getPatientName() + " (" + req.getPatientCode() + ") has selected you for their care team.\n"
-                        + "Message: " + req.getRequestNote() + "\nPlease sign in to Accept or Reject.",
-                "RiskLens Alert: You have a new patient care assignment request waiting in your dashboard."
+                "New patient request from " + req.getPatientName() + " (" + req.getPatientCode() + riskSummary + "). Open dashboard to Accept or Reject.",
+                "RiskLens Patient Request: " + req.getPatientName() + " (" + req.getPatientCode() + ")",
+                details.toString(),
+                "RiskLens Alert: New patient request (" + req.getPatientCode() + ") waiting in your dashboard."
         );
     }
 

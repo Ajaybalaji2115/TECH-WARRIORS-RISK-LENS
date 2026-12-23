@@ -7,7 +7,9 @@ import com.risklens.dto.CareTeamOverviewResponse;
 import com.risklens.model.*;
 import com.risklens.repository.*;
 import com.risklens.security.CareRbacPolicy;
+import com.risklens.security.PasswordUtil;
 import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -28,6 +30,13 @@ public class AlertsCareTeamService {
     private final CareTeamAssignmentRepository assignmentRepository;
     private final AppNotificationRepository notificationRepository;
     private final AssignmentHistoryRepository historyRepository;
+
+    private NotificationDispatcherService notificationDispatcher;
+
+    @Autowired(required = false)
+    public void setNotificationDispatcher(NotificationDispatcherService notificationDispatcher) {
+        this.notificationDispatcher = notificationDispatcher;
+    }
 
     private volatile double highRiskThreshold;
     private volatile double escalationDeltaThreshold;
@@ -57,30 +66,33 @@ public class AlertsCareTeamService {
         this.missedFollowupDays = missedFollowupDays;
     }
 
+    public static final String DEFAULT_DEV_PASSWORD = "RiskLens@2026";
+
     @PostConstruct
     public void seedDefaultStaffIfEmpty() {
+        String defaultHash = PasswordUtil.hash(DEFAULT_DEV_PASSWORD);
+
         if (userRepository.count() == 0) {
             List<CareUser> defaults = List.of(
-                    createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance, RBAC permissions, and escalation thresholds.", null),
-                    createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health", 14, "AVAILABLE", "Senior cardiologist specializing in heart failure readmission prevention and polypharmacy review.", null),
-                    createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health", 11, "AVAILABLE", "Internal medicine physician managing multi-morbid chronic care and complex discharges.", null),
-                    createStaff("Nurse Divya R", "NURSE", "Chronic Care Monitoring", "divya.r@risklens.health", 9, "AVAILABLE", "Lead chronic care nurse coordinator focused on post-discharge vitals, adherence, and early triage.", null),
-                    createStaff("Nurse Vikram N", "NURSE", "Outpatient Triage", "vikram.n@risklens.health", 7, "ON_ROUNDS", "Outpatient triage specialist handling high-risk follow-ups and rapid patient outreach.", null),
-                    createStaff("Arun P", "CARE_MANAGER", "Care Coordination", "arun.p@risklens.health", 10, "AVAILABLE", "Care manager orchestrating multidisciplinary care plans, social support, and timely visits.", null),
-                    createStaff("Sneha M", "CARE_MANAGER", "Discharge Follow-up", "sneha.m@risklens.health", 8, "AVAILABLE", "Transition-of-care coordinator ensuring seamless 7-day post-hospitalization follow-ups.", null),
-                    createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042"),
-                    createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088")
+                    createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance, RBAC permissions, and escalation thresholds.", null, defaultHash),
+                    createStaff("Dr. Karthik S", "DOCTOR", "Cardiology", "karthik.s@risklens.health", 14, "AVAILABLE", "Senior cardiologist specializing in heart failure readmission prevention and polypharmacy review.", null, defaultHash),
+                    createStaff("Dr. Ananya Rao", "DOCTOR", "Internal Medicine", "ananya.rao@risklens.health", 11, "AVAILABLE", "Internal medicine physician managing multi-morbid chronic care and complex discharges.", null, defaultHash),
+                    createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042", defaultHash),
+                    createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088", defaultHash)
             );
             userRepository.saveAll(defaults);
+            ensureDefaultAccount("ganeshsaravanan1905@gmail.com", "Ganesh Saravanan", "ADMIN", "Clinical Operations", 8, "Primary RiskLens system administrator.", null, defaultHash);
+            ensureDefaultAccount("727723eucs059@skcet.ac.in", "Dr. Ganesh S", "DOCTOR", "Internal Medicine", 6, "Primary RiskLens physician.", null, defaultHash);
+            ensureDefaultAccount("selvaraj06061974@gmail.com", "Selvaraj", "PATIENT", "Patient Portal", 0, "Registered RiskLens patient.", "RL-3001", defaultHash);
             return;
         }
 
-        // Backfill rich professional metadata on existing seeded users if missing
+        // Backfill metadata, passwordHash, status, and deactivate deprecated NURSE/CARE_MANAGER accounts
         List<CareUser> all = userRepository.findAll();
         boolean changed = false;
         for (CareUser u : all) {
             if (u.getExperienceYears() == null) {
-                u.setExperienceYears("DOCTOR".equals(u.getRole()) ? 12 : ("NURSE".equals(u.getRole()) ? 8 : 9));
+                u.setExperienceYears("DOCTOR".equals(u.getRole()) ? 12 : 9);
                 changed = true;
             }
             if (u.getAvailabilityStatus() == null || u.getAvailabilityStatus().isBlank()) {
@@ -91,26 +103,89 @@ public class AlertsCareTeamService {
                 u.setBio("RiskLens clinical specialist in " + (u.getSpecialty() != null ? u.getSpecialty() : "Patient Care") + ".");
                 changed = true;
             }
+            if (u.getStatus() == null || u.getStatus().isBlank()) {
+                u.setStatus("ACTIVE");
+                changed = true;
+            }
+            if (u.getAuthProvider() == null || u.getAuthProvider().isBlank()) {
+                u.setAuthProvider("LOCAL");
+                changed = true;
+            }
+            if ((u.getPasswordHash() == null || u.getPasswordHash().isBlank()) && !"GOOGLE".equalsIgnoreCase(u.getAuthProvider())) {
+                u.setPasswordHash(defaultHash);
+                changed = true;
+            }
+            if ("NURSE".equalsIgnoreCase(u.getRole()) || "CARE_MANAGER".equalsIgnoreCase(u.getRole())) {
+                if (!"DISABLED".equalsIgnoreCase(u.getStatus())) {
+                    u.setStatus("DISABLED");
+                    changed = true;
+                }
+            }
         }
         if (changed) {
             userRepository.saveAll(all);
         }
 
-        if (userRepository.findByRoleOrderByFullNameAsc("ADMIN").isEmpty()) {
-            userRepository.save(createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance and RBAC.", null));
+        if (userRepository.findByRoleOrderByFullNameAsc("ADMIN").stream().noneMatch(u -> "ACTIVE".equalsIgnoreCase(u.getStatus()))) {
+            userRepository.save(createStaff("Admin Coordinator", "ADMIN", "Clinical Operations", "admin@risklens.health", 12, "AVAILABLE", "Coordinates hospital risk governance and RBAC.", null, defaultHash));
         }
         if (userRepository.findByRoleOrderByFullNameAsc("PATIENT").isEmpty()) {
-            userRepository.save(createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042"));
-            userRepository.save(createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088"));
+            userRepository.save(createPatientUser("Aarav Sharma", "aarav.sharma@risklens.health", "RL-1042", defaultHash));
+            userRepository.save(createPatientUser("Meera Nair", "meera.nair@risklens.health", "RL-2088", defaultHash));
+        }
+
+        ensureDefaultAccount("ganeshsaravanan1905@gmail.com", "Ganesh Saravanan", "ADMIN", "Clinical Operations", 8, "Primary RiskLens system administrator.", null, defaultHash);
+        ensureDefaultAccount("727723eucs059@skcet.ac.in", "Dr. Ganesh S", "DOCTOR", "Internal Medicine", 6, "Primary RiskLens physician.", null, defaultHash);
+        ensureDefaultAccount("selvaraj06061974@gmail.com", "Selvaraj", "PATIENT", "Patient Portal", 0, "Registered RiskLens patient.", "RL-3001", defaultHash);
+    }
+
+    private void ensureDefaultAccount(
+            String email,
+            String fullName,
+            String role,
+            String specialty,
+            int expYears,
+            String bio,
+            String patientCode,
+            String defaultHash
+    ) {
+        CareUser existing = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (existing == null) {
+            userRepository.save(createStaff(fullName, role, specialty, email.toLowerCase(Locale.ROOT), expYears, "AVAILABLE", bio, patientCode, defaultHash));
+            return;
+        }
+        boolean dirty = false;
+        if (!role.equalsIgnoreCase(existing.getRole())) {
+            existing.setRole(role);
+            dirty = true;
+        }
+        if (!"ACTIVE".equalsIgnoreCase(existing.getStatus())) {
+            existing.setStatus("ACTIVE");
+            dirty = true;
+        }
+        if (existing.getPasswordHash() == null || existing.getPasswordHash().isBlank()) {
+            existing.setPasswordHash(defaultHash);
+            dirty = true;
+        }
+        if ("PATIENT".equalsIgnoreCase(role) && (existing.getPatientCode() == null || existing.getPatientCode().isBlank())) {
+            existing.setPatientCode(patientCode);
+            dirty = true;
+        }
+        if (dirty) {
+            userRepository.save(existing);
         }
     }
 
-    private CareUser createStaff(String name, String role, String specialty, String email, int expYears, String availability, String bio, String patientCode) {
+    private CareUser createStaff(String name, String role, String specialty, String email, int expYears, String availability, String bio, String patientCode, String passwordHash) {
         CareUser u = new CareUser();
         u.setFullName(name);
         u.setRole(role);
         u.setSpecialty(specialty);
         u.setEmail(email);
+        u.setPasswordHash(passwordHash);
+        u.setStatus("ACTIVE");
+        u.setAuthProvider("LOCAL");
+        u.setCreatedBy("SYSTEM_SEED");
         u.setExperienceYears(expYears);
         u.setAvailabilityStatus(availability);
         u.setBio(bio);
@@ -118,17 +193,26 @@ public class AlertsCareTeamService {
         return u;
     }
 
-    private CareUser createPatientUser(String name, String email, String patientCode) {
-        return createStaff(name, "PATIENT", "Patient Portal", email, 0, "AVAILABLE", "Registered RiskLens patient.", patientCode);
+    private CareUser createPatientUser(String name, String email, String patientCode, String passwordHash) {
+        return createStaff(name, "PATIENT", "Patient Portal", email, 0, "AVAILABLE", "Registered RiskLens patient.", patientCode, passwordHash);
     }
 
     public CareTeamOverviewResponse getOverview() {
+        return getOverview(null);
+    }
+
+    public CareTeamOverviewResponse getOverview(CareUser actor) {
         seedDefaultStaffIfEmpty();
         evaluateAllPatientsInternal();
 
         List<RiskAlert> alerts = alertRepository.findAllByOrderByTriggeredAtDesc();
         List<CareTeamAssignment> assignments = assignmentRepository.findAllByOrderByUpdatedAtDesc();
-        List<AppNotification> notifications = notificationRepository.findTop40ByOrderByCreatedAtDesc();
+        List<AppNotification> allNotifications = notificationRepository.findTop40ByOrderByCreatedAtDesc();
+        List<AppNotification> notifications = actor == null
+                ? Collections.emptyList()
+                : allNotifications.stream()
+                        .filter(n -> isNotificationVisibleToUser(n, actor))
+                        .toList();
         List<AssignmentHistory> history = historyRepository.findTop50ByOrderByCreatedAtDesc();
 
         long highRiskAlerts = alerts.stream()
@@ -142,7 +226,9 @@ public class AlertsCareTeamService {
                 .filter(n -> !"COMPLETED".equalsIgnoreCase(n.getStatus()))
                 .filter(n -> "FOLLOW_UP".equalsIgnoreCase(n.getNoteType()) || "CARE_PLAN".equalsIgnoreCase(n.getNoteType()))
                 .count();
-        long unreadNotifs = notificationRepository.countByDeliveryStatus("SENT");
+        long unreadNotifs = notifications.stream()
+                .filter(n -> !"READ".equalsIgnoreCase(n.getDeliveryStatus()))
+                .count();
 
         Map<String, Object> kpis = new LinkedHashMap<>();
         kpis.put("highRiskAlertsCount", highRiskAlerts);
@@ -155,8 +241,8 @@ public class AlertsCareTeamService {
         Map<String, List<CareUser>> staff = new LinkedHashMap<>();
         staff.put("admins", userRepository.findByRoleOrderByFullNameAsc("ADMIN"));
         staff.put("doctors", userRepository.findByRoleOrderByFullNameAsc("DOCTOR"));
-        staff.put("nurses", userRepository.findByRoleOrderByFullNameAsc("NURSE"));
-        staff.put("careManagers", userRepository.findByRoleOrderByFullNameAsc("CARE_MANAGER"));
+        staff.put("nurses", Collections.emptyList());
+        staff.put("careManagers", Collections.emptyList());
 
         Map<String, Object> thresholds = Map.of(
                 "highRiskThreshold", highRiskThreshold,
@@ -373,19 +459,159 @@ public class AlertsCareTeamService {
         return saved;
     }
 
-    public AppNotification markNotificationRead(Long id) {
+    public List<Map<String, Object>> listActiveNotificationRecipients() {
+        return userRepository.findAllByOrderByFullNameAsc().stream()
+                .filter(u -> "ACTIVE".equalsIgnoreCase(u.getStatus()))
+                .map(u -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", u.getId());
+                    m.put("fullName", u.getFullName());
+                    m.put("email", u.getEmail());
+                    m.put("role", u.getRole());
+                    m.put("specialty", u.getSpecialty());
+                    m.put("patientCode", u.getPatientCode());
+                    return m;
+                })
+                .toList();
+    }
+
+    public AppNotification sendCustomNotification(CareUser sender, Map<String, Object> body) {
+        String message = body != null && body.get("message") != null ? String.valueOf(body.get("message")).trim() : "";
+        if (message.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Notification message is required.");
+        }
+        String targetMode = body.get("target") != null ? String.valueOf(body.get("target")).trim().toUpperCase(Locale.ROOT) : "USER";
+        String senderLabel = sender != null ? (sender.getFullName() + " (" + sender.getRole() + "): ") : "";
+
+        AppNotification n = new AppNotification();
+        n.setChannel("IN_APP");
+        n.setDeliveryStatus("SENT");
+        n.setMessage(senderLabel + message);
+        n.setPatientCode(body.get("patientCode") != null ? String.valueOf(body.get("patientCode")).trim() : "COMMON");
+        n.setPatientName(body.get("patientName") != null ? String.valueOf(body.get("patientName")).trim() : "Announcement");
+
+        if ("ALL".equals(targetMode) || "BROADCAST".equals(targetMode)) {
+            n.setRecipientUserId(null);
+            n.setRecipientName("All Users");
+            n.setRecipientRole("ALL");
+            AppNotification saved = notificationRepository.save(n);
+            if (notificationDispatcher != null) {
+                for (CareUser u : userRepository.findAllByOrderByFullNameAsc()) {
+                    if (!"ACTIVE".equalsIgnoreCase(u.getStatus())) continue;
+                    if (sender != null && Objects.equals(sender.getId(), u.getId())) continue;
+                    if (u.getEmail() == null || u.getEmail().isBlank() || u.getEmail().endsWith("@risklens.health")) continue;
+                    notificationDispatcher.sendEmailWithRetry(
+                            u.getId(),
+                            u.getFullName(),
+                            u.getRole(),
+                            u.getEmail(),
+                            "COMMON",
+                            "Announcement",
+                            "RiskLens Announcement from " + (sender != null ? sender.getFullName() : "RiskLens"),
+                            "Hello " + u.getFullName() + ",\n\n" + senderLabel + message + "\n\nSign in to RiskLens: http://localhost:5173"
+                    );
+                }
+            }
+            return saved;
+        }
+
+        Object rawId = body.get("recipientUserId");
+        String recipientEmail = body.get("recipientEmail") != null ? String.valueOf(body.get("recipientEmail")).trim() : "";
+        CareUser recipient = null;
+        if (rawId != null && !String.valueOf(rawId).isBlank()) {
+            try {
+                recipient = userRepository.findById(Long.parseLong(String.valueOf(rawId))).orElse(null);
+            } catch (NumberFormatException ignored) {
+                recipient = null;
+            }
+        }
+        if (recipient == null && !recipientEmail.isBlank()) {
+            recipient = userRepository.findByEmailIgnoreCase(recipientEmail).orElse(null);
+        }
+        if (recipient == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipient user not found.");
+        }
+        n.setRecipientUserId(recipient.getId());
+        n.setRecipientName(recipient.getFullName());
+        n.setRecipientRole(recipient.getRole());
+        n.setRecipientEmail(recipient.getEmail());
+        if (recipient.getPatientCode() != null && !recipient.getPatientCode().isBlank()) {
+            n.setPatientCode(recipient.getPatientCode());
+            n.setPatientName(recipient.getFullName());
+        }
+        AppNotification saved = notificationRepository.save(n);
+        if (notificationDispatcher != null && recipient.getEmail() != null && !recipient.getEmail().isBlank()
+                && !recipient.getEmail().endsWith("@risklens.health")) {
+            notificationDispatcher.sendEmailWithRetry(
+                    recipient.getId(),
+                    recipient.getFullName(),
+                    recipient.getRole(),
+                    recipient.getEmail(),
+                    n.getPatientCode(),
+                    n.getPatientName(),
+                    "RiskLens Notification from " + (sender != null ? sender.getFullName() : "RiskLens"),
+                    "Hello " + recipient.getFullName() + ",\n\n" + senderLabel + message + "\n\nSign in to RiskLens: http://localhost:5173"
+            );
+        }
+        return saved;
+    }
+
+    public boolean isNotificationVisibleToUser(AppNotification n, CareUser actor) {
+        if (n == null || actor == null) return false;
+        String rRole = n.getRecipientRole() != null ? n.getRecipientRole().trim().toUpperCase(Locale.ROOT) : "";
+        // Common broadcast notification sent to all users
+        if ("ALL".equals(rRole) || "BROADCAST".equals(rRole)) {
+            return true;
+        }
+        // Directly targeted by user ID
+        if (n.getRecipientUserId() != null && actor.getId() != null && Objects.equals(n.getRecipientUserId(), actor.getId())) {
+            return true;
+        }
+        // Directly targeted by email
+        if (n.getRecipientEmail() != null && !n.getRecipientEmail().isBlank()
+                && actor.getEmail() != null && n.getRecipientEmail().trim().equalsIgnoreCase(actor.getEmail().trim())) {
+            return true;
+        }
+        // Directly targeted by exact name + matching role
+        if (n.getRecipientName() != null && !n.getRecipientName().isBlank()
+                && actor.getFullName() != null
+                && n.getRecipientName().trim().equalsIgnoreCase(actor.getFullName().trim())
+                && actor.getRole() != null
+                && rRole.equalsIgnoreCase(actor.getRole().trim())) {
+            return true;
+        }
+        // Patient-scoped notification targeting their patientCode
+        if ("PATIENT".equalsIgnoreCase(actor.getRole())
+                && "PATIENT".equals(rRole)
+                && actor.getPatientCode() != null && !actor.getPatientCode().isBlank()
+                && n.getPatientCode() != null && n.getPatientCode().trim().equalsIgnoreCase(actor.getPatientCode().trim())) {
+            return true;
+        }
+        return false;
+    }
+
+    public AppNotification markNotificationRead(Long id, CareUser actor) {
         AppNotification notif = notificationRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notification not found"));
+        if (actor != null && !isNotificationVisibleToUser(notif, actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot modify another user's notification.");
+        }
         notif.setDeliveryStatus("READ");
         return notificationRepository.save(notif);
     }
 
-    public void markAllNotificationsRead() {
-        List<AppNotification> all = notificationRepository.findTop40ByOrderByCreatedAtDesc();
-        for (AppNotification n : all) {
+    public void markAllNotificationsRead(CareUser actor) {
+        if (actor == null) return;
+        List<AppNotification> mine = notificationRepository.findTop40ByOrderByCreatedAtDesc().stream()
+                .filter(n -> isNotificationVisibleToUser(n, actor))
+                .filter(n -> !"READ".equalsIgnoreCase(n.getDeliveryStatus()))
+                .toList();
+        for (AppNotification n : mine) {
             n.setDeliveryStatus("READ");
         }
-        notificationRepository.saveAll(all);
+        if (!mine.isEmpty()) {
+            notificationRepository.saveAll(mine);
+        }
     }
 
     public Map<String, Object> getRbacInfo(String activeRole) {

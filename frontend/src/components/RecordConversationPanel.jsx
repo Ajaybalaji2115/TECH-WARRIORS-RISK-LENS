@@ -24,7 +24,9 @@ import {
   askRecordConversation,
   clearConversationHistory,
   deleteConversationHistoryItem,
+  fetchAuthorizedChatPatients,
   fetchConversationHistory,
+  getStoredRbacActor,
 } from '../api/risklensApi';
 
 function formatClock(dateObj = new Date()) {
@@ -163,14 +165,21 @@ const INITIAL_BARS = Array.from({ length: 28 }, (_, i) =>
 );
 
 export default function RecordConversationPanel({
+  activeActor,
   activePatient,
   patients,
   perms,
   onOpenPatientProfile,
 }) {
-  const canManageHistory = perms ? Boolean(perms.CHAT_HISTORY_MANAGE) : true;
+  const actor = activeActor || getStoredRbacActor();
+  const role = (actor?.role || 'PATIENT').toUpperCase();
+  const isPatient = role === 'PATIENT';
+  const isDoctor = role === 'DOCTOR';
+  const canManageHistory = perms ? Boolean(perms.CHAT_HISTORY_MANAGE) : role === 'ADMIN' || role === 'DOCTOR';
+
+  const [authorizedPatients, setAuthorizedPatients] = useState([]);
   const [focusedPatientCode, setFocusedPatientCode] = useState(
-    activePatient?.patientCode || ''
+    isPatient ? actor?.patientCode || '' : activePatient?.patientCode || ''
   );
   const [queryInput, setQueryInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -206,10 +215,34 @@ export default function RecordConversationPanel({
   const synthTimerRef = useRef(null);
 
   useEffect(() => {
-    if (activePatient?.patientCode && !focusedPatientCode) {
-      setFocusedPatientCode(activePatient.patientCode);
+    fetchAuthorizedChatPatients()
+      .then((rows) => {
+        if (Array.isArray(rows)) {
+          setAuthorizedPatients(rows);
+          if (isPatient && actor?.patientCode) {
+            setFocusedPatientCode(actor.patientCode);
+          } else if (isDoctor && rows.length > 0 && !rows.some((r) => r.patientCode === focusedPatientCode)) {
+            setFocusedPatientCode('');
+          }
+        }
+      })
+      .catch(() => setAuthorizedPatients([]));
+  }, [role, actor?.patientCode]);
+
+  const scopedPatients = useMemo(() => {
+    if (role === 'ADMIN') return patients || [];
+    return authorizedPatients;
+  }, [role, patients, authorizedPatients]);
+
+  useEffect(() => {
+    if (isPatient && actor?.patientCode) {
+      setFocusedPatientCode(actor.patientCode);
+    } else if (!isPatient && activePatient?.patientCode && !focusedPatientCode) {
+      if (role === 'ADMIN' || authorizedPatients.some((p) => p.patientCode === activePatient.patientCode)) {
+        setFocusedPatientCode(activePatient.patientCode);
+      }
     }
-  }, [activePatient?.patientCode, focusedPatientCode]);
+  }, [activePatient?.patientCode, focusedPatientCode, isPatient, actor?.patientCode, role, authorizedPatients]);
 
   useEffect(() => {
     fetchConversationHistory()
@@ -231,25 +264,53 @@ export default function RecordConversationPanel({
 
   const focusedPatient = useMemo(
     () =>
-      (patients || []).find((p) => p.patientCode === focusedPatientCode) ||
-      activePatient ||
-      null,
-    [patients, focusedPatientCode, activePatient]
+      scopedPatients.find((p) => p.patientCode === focusedPatientCode) ||
+      (isPatient ? { patientCode: actor?.patientCode || '', patientName: actor?.fullName || 'My Record' } : null) ||
+      (role === 'ADMIN' ? activePatient : null),
+    [scopedPatients, focusedPatientCode, activePatient, isPatient, actor, role]
   );
 
   const suggestedQuestions = useMemo(() => {
+    if (isPatient) {
+      return [
+        {
+          icon: Info,
+          color: '#0f766e',
+          text: 'What is my current risk score and main risk factors?',
+        },
+        {
+          icon: TrendingUp,
+          color: '#0d9488',
+          text: 'Summarize my recent risk trend.',
+        },
+        {
+          icon: CalendarClock,
+          color: '#0284c7',
+          text: 'What care recommendations are listed for my record?',
+        },
+        {
+          icon: Users,
+          color: '#0d9488',
+          text: 'Summarize my care team and follow-up plan.',
+        },
+      ];
+    }
     const pName = focusedPatient?.patientName;
-    const pLevel = (focusedPatient?.riskLevel || 'high').toLowerCase();
+    const pLevel = (focusedPatient?.riskLevel || focusedPatient?.latestLevel || 'high').toLowerCase();
     return [
       {
         icon: TrendingUp,
         color: '#0d9488',
-        text: 'Show patients whose risk score increased.',
+        text: isDoctor
+          ? 'Show my assigned high-risk patients.'
+          : 'Show patients whose risk score increased.',
       },
       {
         icon: CalendarClock,
         color: '#0284c7',
-        text: 'Which patients have pending follow-ups?',
+        text: isDoctor
+          ? 'Which of my assigned patients have pending follow-ups?'
+          : 'Which patients have pending follow-ups?',
       },
       {
         icon: Info,
@@ -266,7 +327,7 @@ export default function RecordConversationPanel({
           : 'Generate a summary for the care team.',
       },
     ];
-  }, [focusedPatient]);
+  }, [focusedPatient, isPatient, isDoctor]);
 
   function stopMicStream() {
     if (rafRef.current) {
@@ -571,18 +632,42 @@ export default function RecordConversationPanel({
           </div>
           <div className="ai-context-picker">
             <label htmlFor="ai-patient-scope">Focus Patient:</label>
-            <select
-              id="ai-patient-scope"
-              value={focusedPatientCode}
-              onChange={(e) => setFocusedPatientCode(e.target.value)}
-            >
-              <option value="">All Cohort Records</option>
-              {(patients || []).map((p) => (
-                <option key={p.patientCode} value={p.patientCode}>
-                  {p.patientName} ({p.patientCode}) — {Number(p.riskScore).toFixed(1)}
+            {isPatient ? (
+              <span
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  background: '#f0fdfa',
+                  border: '1px solid #99f6e4',
+                  color: '#0f766e',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                }}
+              >
+                <Lock size={12} style={{ verticalAlign: 'text-bottom', marginRight: '4px' }} />
+                {actor?.fullName || 'My Record'} ({actor?.patientCode || 'N/A'}) — Private
+              </span>
+            ) : (
+              <select
+                id="ai-patient-scope"
+                value={focusedPatientCode}
+                onChange={(e) => setFocusedPatientCode(e.target.value)}
+              >
+                <option value="">
+                  {isDoctor
+                    ? `All My Assigned Patients (${scopedPatients.length})`
+                    : 'All Cohort Records'}
                 </option>
-              ))}
-            </select>
+                {scopedPatients.map((p) => {
+                  const score = p.riskScore ?? p.latestScore;
+                  return (
+                    <option key={p.patientCode} value={p.patientCode}>
+                      {p.patientName} ({p.patientCode}){score !== undefined && !Number.isNaN(Number(score)) ? ` — ${Number(score).toFixed(1)}` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
           </div>
         </div>
 

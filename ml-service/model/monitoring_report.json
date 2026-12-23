@@ -1,265 +1,383 @@
 {
   "active_model": {
-    "version": "v2.0 (20k Clinical Cohort)",
+    "version": "v3.0-monotonic (24k Clinical Cohort)",
     "model_type": "LGBMClassifier",
-    "n_estimators": 110,
-    "train_rows": 16000,
-    "test_rows": 4000
+    "n_estimators": 180,
+    "train_rows": 19200,
+    "test_rows": 4800
+  },
+  "model_blueprint": {
+    "model_version": "v3.0-monotonic",
+    "prediction_basis": "LACE-aligned Gradient Boosted Decision Trees (LGBMClassifier) predicting 30/90-day elevated health risk from utilization frequency, prior hospitalizations, multimorbidity count, polypharmacy count, encounter gap, and demographics.",
+    "consistency_root_causes": [
+      {
+        "title": "Model Version Drift (v1.0 Colab vs v2.0/v3.0)",
+        "detail": "Historical MySQL assessments (e.g., Priya Menon 73.8) were computed on Dec 07 using the ~90-row Colab v1.0 model and cached in the database. Rescoring the exact same inputs under v2.0 returned 63.93 (-9.88 pts). Re-scoring all stored rows to v3.0-monotonic eliminates historical score mismatches."
+      },
+      {
+        "title": "Uniform Midpoint SHAP Inversion (Fixed in v3.0)",
+        "detail": "In v2.0, training features were sampled uniformly (inpatients 0\u20135, visits 0\u201320) so 2 inpatient stays fell below the 2.5 midpoint and yielded a negative SHAP (-0.402, decreasing risk). v3.0 uses zero-anchored cohorts + monotonic LightGBM constraints (+1) so hospitalizations and chronic conditions strictly increase predicted risk."
+      },
+      {
+        "title": "Missing Physiological & Lab Context (v4.0 Roadmap)",
+        "detail": "The current 8-feature model measures utilization/counts only (no BP, HbA1c, eGFR, or Charlson weights). Two clinically distinct patients can look similar on counts alone unless vitals/labs are added."
+      }
+    ],
+    "active_parameters": [
+      {
+        "feature": "AGE",
+        "importance": 594,
+        "monotone_constraint": 1,
+        "role": "Increases risk monotonically (+1)"
+      },
+      {
+        "feature": "PREVIOUS_VISITS",
+        "importance": 152,
+        "monotone_constraint": 1,
+        "role": "Increases risk monotonically (+1)"
+      },
+      {
+        "feature": "PREVIOUS_INPATIENTS",
+        "importance": 253,
+        "monotone_constraint": 1,
+        "role": "Increases risk monotonically (+1)"
+      },
+      {
+        "feature": "CONDITION_COUNT",
+        "importance": 234,
+        "monotone_constraint": 1,
+        "role": "Increases risk monotonically (+1)"
+      },
+      {
+        "feature": "MEDICATION_COUNT",
+        "importance": 278,
+        "monotone_constraint": 1,
+        "role": "Increases risk monotonically (+1)"
+      },
+      {
+        "feature": "DAYS_SINCE_LAST_VISIT",
+        "importance": 81,
+        "monotone_constraint": 0,
+        "role": "Bimodal post-discharge (<=14d) & care-gap (>=180d)"
+      },
+      {
+        "feature": "GENDER_F",
+        "importance": 0,
+        "monotone_constraint": 0,
+        "role": "Demographic fairness parity attribute (unweighted)"
+      },
+      {
+        "feature": "GENDER_M",
+        "importance": 0,
+        "monotone_constraint": 0,
+        "role": "Demographic fairness parity attribute (unweighted)"
+      }
+    ],
+    "recommended_future_parameters": [
+      {
+        "category": "Vital Signs",
+        "parameters": [
+          "Systolic / Diastolic BP (mmHg)",
+          "Resting Heart Rate (bpm)",
+          "SpO2 Oxygen Saturation (%)",
+          "BMI"
+        ],
+        "clinical_impact": "Separates hemodynamically unstable patients from stable patients with identical visit/condition counts."
+      },
+      {
+        "category": "Lab Biomarkers",
+        "parameters": [
+          "HbA1c (%)",
+          "eGFR / Serum Creatinine",
+          "NT-proBNP / Troponin",
+          "Hemoglobin (g/dL)"
+        ],
+        "clinical_impact": "Captures organ dysfunction (renal, cardiac, glycemic control) beyond diagnosis count alone."
+      },
+      {
+        "category": "Comorbidity & Utilization Severity",
+        "parameters": [
+          "Charlson Comorbidity Index",
+          "ED Visits vs Routine Outpatient Split",
+          "Index Hospital Length of Stay (days)",
+          "Missed Appointments Count"
+        ],
+        "clinical_impact": "Prevents treating routine preventive outpatient checkups as equivalent to emergency exacerbations."
+      },
+      {
+        "category": "Social & Adherence Factors",
+        "parameters": [
+          "Medication Possession Ratio / Adherence (%)",
+          "Living Alone / Caregiver Support Flag"
+        ],
+        "clinical_impact": "Explains post-discharge readmission vulnerability when clinical counts match."
+      }
+    ]
   },
   "metrics": {
-    "accuracy": 0.9062,
-    "precision": 0.9024,
-    "recall": 0.9092,
-    "f1_score": 0.9058,
-    "roc_auc": 0.9704,
-    "pr_auc": 0.9718,
-    "brier_score": 0.0991,
-    "ece": 0.1628,
-    "cv_5fold_accuracy": 0.9049
+    "accuracy": 0.9115,
+    "precision": 0.9206,
+    "recall": 0.9131,
+    "f1_score": 0.9168,
+    "roc_auc": 0.9765,
+    "pr_auc": 0.9797,
+    "brier_score": 0.0617,
+    "ece": 0.0146,
+    "cv_5fold_accuracy": 0.9136
   },
   "cv_folds": [
     {
       "label": "Fold 1",
-      "accuracy": 0.9059
+      "accuracy": 0.913
     },
     {
       "label": "Fold 2",
-      "accuracy": 0.9053
+      "accuracy": 0.9078
     },
     {
       "label": "Fold 3",
-      "accuracy": 0.9172
+      "accuracy": 0.9128
     },
     {
       "label": "Fold 4",
-      "accuracy": 0.8988
+      "accuracy": 0.9172
     },
     {
       "label": "Fold 5",
-      "accuracy": 0.8972
+      "accuracy": 0.9174
     }
   ],
   "calibration_curve": [
     {
       "bin": "0-10%",
-      "predicted_prob": 0.0674,
-      "actual_prob": 0.0,
-      "count": 315
+      "predicted_prob": 0.0141,
+      "actual_prob": 0.0082,
+      "count": 1588
     },
     {
       "bin": "10-20%",
-      "predicted_prob": 0.1498,
-      "actual_prob": 0.0,
-      "count": 476
+      "predicted_prob": 0.1486,
+      "actual_prob": 0.1875,
+      "count": 160
     },
     {
       "bin": "20-30%",
-      "predicted_prob": 0.2507,
-      "actual_prob": 0.0254,
-      "count": 394
+      "predicted_prob": 0.2479,
+      "actual_prob": 0.2595,
+      "count": 185
     },
     {
       "bin": "30-40%",
-      "predicted_prob": 0.3513,
-      "actual_prob": 0.1302,
-      "count": 430
+      "predicted_prob": 0.3501,
+      "actual_prob": 0.2727,
+      "count": 143
     },
     {
       "bin": "40-50%",
-      "predicted_prob": 0.449,
-      "actual_prob": 0.2946,
-      "count": 387
+      "predicted_prob": 0.451,
+      "actual_prob": 0.5196,
+      "count": 179
     },
     {
       "bin": "50-60%",
-      "predicted_prob": 0.5512,
-      "actual_prob": 0.6378,
-      "count": 370
+      "predicted_prob": 0.5502,
+      "actual_prob": 0.5802,
+      "count": 162
     },
     {
       "bin": "60-70%",
-      "predicted_prob": 0.6496,
-      "actual_prob": 0.8799,
-      "count": 433
+      "predicted_prob": 0.6421,
+      "actual_prob": 0.7329,
+      "count": 146
     },
     {
       "bin": "70-80%",
-      "predicted_prob": 0.7505,
-      "actual_prob": 0.9777,
-      "count": 403
+      "predicted_prob": 0.7536,
+      "actual_prob": 0.76,
+      "count": 175
     },
     {
       "bin": "80-90%",
-      "predicted_prob": 0.8531,
-      "actual_prob": 1.0,
-      "count": 482
+      "predicted_prob": 0.8564,
+      "actual_prob": 0.8981,
+      "count": 206
     },
     {
       "bin": "90-100%",
-      "predicted_prob": 0.9319,
-      "actual_prob": 1.0,
-      "count": 310
+      "predicted_prob": 0.9822,
+      "actual_prob": 0.9828,
+      "count": 1856
     }
   ],
   "fairness_subgroups": [
     {
-      "count": 942,
-      "positive_rate": 0.2972,
-      "selection_rate": 0.2972,
-      "accuracy": 0.9002,
-      "precision": 0.8321,
-      "recall": 0.8321,
-      "tpr": 0.8321,
-      "fpr": 0.071,
-      "f1_score": 0.8321,
-      "mean_pred_prob": 0.3626,
+      "count": 966,
+      "positive_rate": 0.0673,
+      "selection_rate": 0.0383,
+      "accuracy": 0.9482,
+      "precision": 0.7027,
+      "recall": 0.4,
+      "tpr": 0.4,
+      "fpr": 0.0122,
+      "f1_score": 0.5098,
+      "mean_pred_prob": 0.065,
       "axis": "Age Group",
       "group": "18\u201334"
     },
     {
-      "count": 1638,
-      "positive_rate": 0.4567,
-      "selection_rate": 0.4536,
-      "accuracy": 0.9139,
-      "precision": 0.9085,
-      "recall": 0.9024,
-      "tpr": 0.9024,
-      "fpr": 0.0764,
-      "f1_score": 0.9054,
-      "mean_pred_prob": 0.4733,
+      "count": 2716,
+      "positive_rate": 0.5151,
+      "selection_rate": 0.514,
+      "accuracy": 0.8671,
+      "precision": 0.8718,
+      "recall": 0.8699,
+      "tpr": 0.8699,
+      "fpr": 0.1359,
+      "f1_score": 0.8708,
+      "mean_pred_prob": 0.5074,
       "axis": "Age Group",
       "group": "35\u201364"
     },
     {
-      "count": 1420,
-      "positive_rate": 0.6725,
-      "selection_rate": 0.6866,
-      "accuracy": 0.9014,
-      "precision": 0.9179,
-      "recall": 0.9372,
-      "tpr": 0.9372,
-      "fpr": 0.172,
-      "f1_score": 0.9275,
-      "mean_pred_prob": 0.6247,
+      "count": 1118,
+      "positive_rate": 0.9857,
+      "selection_rate": 0.9946,
+      "accuracy": 0.9875,
+      "precision": 0.9892,
+      "recall": 0.9982,
+      "tpr": 0.9982,
+      "fpr": 0.75,
+      "f1_score": 0.9937,
+      "mean_pred_prob": 0.9803,
       "axis": "Age Group",
       "group": "65+"
     },
     {
-      "count": 2019,
-      "positive_rate": 0.5007,
-      "selection_rate": 0.5067,
-      "accuracy": 0.9019,
-      "precision": 0.8974,
-      "recall": 0.908,
-      "tpr": 0.908,
-      "fpr": 0.1042,
-      "f1_score": 0.9027,
-      "mean_pred_prob": 0.5046,
+      "count": 2403,
+      "positive_rate": 0.5364,
+      "selection_rate": 0.5343,
+      "accuracy": 0.9039,
+      "precision": 0.912,
+      "recall": 0.9085,
+      "tpr": 0.9085,
+      "fpr": 0.1014,
+      "f1_score": 0.9102,
+      "mean_pred_prob": 0.5319,
       "axis": "Gender",
       "group": "Female"
     },
     {
-      "count": 1981,
-      "positive_rate": 0.4907,
-      "selection_rate": 0.4922,
-      "accuracy": 0.9107,
-      "precision": 0.9077,
-      "recall": 0.9105,
-      "tpr": 0.9105,
-      "fpr": 0.0892,
-      "f1_score": 0.9091,
-      "mean_pred_prob": 0.4972,
+      "count": 2397,
+      "positive_rate": 0.5327,
+      "selection_rate": 0.5261,
+      "accuracy": 0.9191,
+      "precision": 0.9294,
+      "recall": 0.9178,
+      "tpr": 0.9178,
+      "fpr": 0.0795,
+      "f1_score": 0.9236,
+      "mean_pred_prob": 0.5251,
       "axis": "Gender",
       "group": "Male"
     }
   ],
   "fairness_summary": {
-    "age_accuracy_gap": 0.0137,
-    "age_tpr_gap": 0.1051,
-    "age_fpr_gap": 0.101,
-    "gender_accuracy_gap": 0.0088,
-    "gender_tpr_gap": 0.0025,
-    "gender_fpr_gap": 0.015,
-    "gender_demographic_parity_diff": 0.0145,
-    "disparity_alert": false
+    "age_accuracy_gap": 0.1204,
+    "age_tpr_gap": 0.5982,
+    "age_fpr_gap": 0.7378,
+    "gender_accuracy_gap": 0.0152,
+    "gender_tpr_gap": 0.0093,
+    "gender_fpr_gap": 0.0219,
+    "gender_demographic_parity_diff": 0.0082,
+    "disparity_alert": true
   },
   "version_history": [
     {
       "version": "v1.0 (Colab Baseline)",
       "dataset_size": "~90 rows",
-      "accuracy": 0.594,
-      "precision": 0.5689,
-      "recall": 0.7479,
-      "f1_score": 0.6462,
-      "roc_auc": 0.677,
-      "pr_auc": 0.659
+      "accuracy": 0.7521,
+      "precision": 0.7857,
+      "recall": 0.7373,
+      "f1_score": 0.7608,
+      "roc_auc": 0.8575,
+      "pr_auc": 0.8859
     },
     {
-      "version": "v2.0 (20k Clinical Cohort)",
+      "version": "v2.0 (Uniform 20k)",
       "dataset_size": "20,000 rows",
-      "accuracy": 0.9062,
-      "precision": 0.9024,
-      "recall": 0.9092,
-      "f1_score": 0.9058,
-      "roc_auc": 0.9704,
-      "pr_auc": 0.9718
+      "accuracy": 0.749,
+      "precision": 0.9796,
+      "recall": 0.5417,
+      "f1_score": 0.6976,
+      "roc_auc": 0.9387,
+      "pr_auc": 0.9501
+    },
+    {
+      "version": "v3.0 (24k Monotonic Clinical)",
+      "dataset_size": "24,000 rows",
+      "accuracy": 0.9115,
+      "precision": 0.9206,
+      "recall": 0.9131,
+      "f1_score": 0.9168,
+      "roc_auc": 0.9765,
+      "pr_auc": 0.9797
     }
   ],
   "feature_importances": {
-    "AGE": 130,
-    "PREVIOUS_VISITS": 135,
-    "PREVIOUS_INPATIENTS": 126,
-    "CONDITION_COUNT": 137,
-    "MEDICATION_COUNT": 113,
-    "DAYS_SINCE_LAST_VISIT": 19,
+    "AGE": 594,
+    "PREVIOUS_VISITS": 152,
+    "PREVIOUS_INPATIENTS": 253,
+    "CONDITION_COUNT": 234,
+    "MEDICATION_COUNT": 278,
+    "DAYS_SINCE_LAST_VISIT": 81,
     "GENDER_F": 0,
     "GENDER_M": 0
   },
   "feature_baselines": {
     "AGE": {
-      "mean": 54.2226,
-      "std": 20.8089,
+      "mean": 51.0745,
+      "std": 17.1815,
       "min": 18.0,
       "max": 90.0
     },
     "PREVIOUS_VISITS": {
-      "mean": 9.9949,
-      "std": 6.0513,
+      "mean": 6.5941,
+      "std": 5.5159,
       "min": 0.0,
       "max": 20.0
     },
     "PREVIOUS_INPATIENTS": {
-      "mean": 2.4941,
-      "std": 1.7055,
+      "mean": 1.1231,
+      "std": 1.5224,
       "min": 0.0,
       "max": 5.0
     },
     "CONDITION_COUNT": {
-      "mean": 7.5097,
-      "std": 4.611,
+      "mean": 5.4445,
+      "std": 4.4408,
       "min": 0.0,
       "max": 15.0
     },
     "MEDICATION_COUNT": {
-      "mean": 12.06,
-      "std": 7.2046,
+      "mean": 8.5468,
+      "std": 7.2662,
       "min": 0.0,
       "max": 24.0
     },
     "DAYS_SINCE_LAST_VISIT": {
-      "mean": 182.6687,
-      "std": 104.8033,
+      "mean": 147.1195,
+      "std": 104.5675,
       "min": 0.0,
       "max": 365.0
     },
     "GENDER_F": {
-      "mean": 0.4943,
+      "mean": 0.4974,
       "std": 0.5,
       "min": 0.0,
       "max": 1.0
     },
     "GENDER_M": {
-      "mean": 0.5057,
+      "mean": 0.5026,
       "std": 0.5,
       "min": 0.0,
       "max": 1.0
