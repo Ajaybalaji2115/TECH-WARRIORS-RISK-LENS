@@ -699,8 +699,8 @@ export default function App() {
       sub: 'Overview of patient risk scores, active alerts, and LightGBM visualizations.',
     },
     myhealth: {
-      title: 'My Health → My Medical History',
-      sub: 'View your multi-year diagnoses, chronological timeline, medications, reports & request corrections.',
+      title: 'My Medical History',
+      sub: '',
     },
     users: {
       title: 'Admin → User & Role Management',

@@ -6952,6 +6952,187 @@
   background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%);
 }
 
+/* AI Safe Medication Advisor (Chronological Timeline) */
+.safe-med-card {
+  border-top: 3px solid #0f766e;
+}
+
+.safe-med-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.safe-med-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.safe-med-form input,
+.safe-med-form textarea {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.84rem;
+  font-family: inherit;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.safe-med-form input:focus,
+.safe-med-form textarea:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+}
+
+.safe-med-results {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.safe-med-answer {
+  background: linear-gradient(135deg, #f0fdfa 0%, #ecfdf5 100%);
+  border: 1px solid #99f6e4;
+  border-left: 4px solid #0f766e;
+  border-radius: 12px;
+  padding: 0.8rem 0.95rem;
+}
+
+.safe-med-answer strong {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #0f766e;
+}
+
+.safe-med-answer p {
+  margin: 0.28rem 0 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: #0f172a;
+}
+
+.safe-med-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.safe-med-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.safe-med-group-title.safe { color: #047857; }
+.safe-med-group-title.avoid { color: #b91c1c; }
+.safe-med-group-title.info { color: #334155; }
+
+.safe-med-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.safe-med-item {
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.safe-med-item.safe {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.safe-med-item.avoid {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.safe-med-item strong {
+  font-size: 0.86rem;
+  color: #0f172a;
+}
+
+.safe-med-purpose {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #047857;
+}
+
+.safe-med-conflict {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.safe-med-item p {
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.42;
+  color: #334155;
+}
+
+.safe-med-precautions {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.81rem;
+  color: #334155;
+}
+
+.safe-med-redflag {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  font-size: 0.78rem;
+  color: #92400e;
+}
+
+.safe-med-disclaimer {
+  margin: 0;
+  font-size: 0.72rem;
+  color: #64748b;
+  font-style: italic;
+}
+
+.safe-med-log-details {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.safe-med-log-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #0f766e;
+}
+
 .role-hero-strip.role-DOCTOR {
   background: linear-gradient(135deg, #eff6ff 0%, #ffffff 100%);
   border-color: #bfdbfe;

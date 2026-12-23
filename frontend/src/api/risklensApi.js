@@ -812,3 +812,15 @@ export async function updatePatientAssociation(payload) {
   });
   return handleResponse(res);
 }
+
+export async function askSafeMedicationAdvisor(patientCode, payload) {
+  const res = await fetch(
+    `${API_BASE}/medical-history/patients/${encodeURIComponent(patientCode)}/safe-medication-advisor`,
+    {
+      method: 'POST',
+      headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    }
+  );
+  return handleResponse(res);
+}

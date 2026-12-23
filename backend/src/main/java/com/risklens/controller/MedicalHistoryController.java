@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/medical-history")
@@ -144,5 +145,17 @@ public class MedicalHistoryController {
             @RequestHeader(value = "X-User-Name", required = false) String userName
     ) {
         return service.updatePatientAssociation(request, userRole, userName);
+    }
+
+    @PostMapping("/patients/{patientCode}/safe-medication-advisor")
+    public Map<String, Object> adviseSafeMedications(
+            @PathVariable String patientCode,
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(value = "X-User-Role", required = false, defaultValue = "PATIENT") String userRole,
+            @RequestHeader(value = "X-User-Id", required = false) String userId,
+            @RequestHeader(value = "X-User-Name", required = false) String userName,
+            @RequestHeader(value = "X-Patient-Code", required = false) String actorPatientCode
+    ) {
+        return service.adviseSafeMedications(patientCode, body, userRole, userId, userName, actorPatientCode);
     }
 }

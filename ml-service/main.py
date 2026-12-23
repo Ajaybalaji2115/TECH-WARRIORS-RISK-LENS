@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from ai_features import (
+    advise_safe_medications,
     analyze_med_safety,
     answer_platform_help,
     extract_clinical_note,
@@ -430,5 +431,30 @@ def platform_help_endpoint(payload: PlatformHelpInput) -> dict[str, Any]:
         question=payload.question,
         user_role=payload.user_role,
         history=payload.history,
+    )
+
+
+class SafeMedicationAdvisorInput(BaseModel):
+    new_condition: str = Field(..., min_length=1, max_length=300)
+    question: str = Field(default="", max_length=1000)
+    past_conditions: list[str] = Field(default_factory=list)
+    current_medications: list[str] = Field(default_factory=list)
+    allergies: str = ""
+    extra_history: str = ""
+    age: float | None = None
+    gender: str = ""
+
+
+@app.post("/safe-medication-advisor")
+def safe_medication_advisor_endpoint(payload: SafeMedicationAdvisorInput) -> dict[str, Any]:
+    return advise_safe_medications(
+        new_condition=payload.new_condition,
+        question=payload.question,
+        past_conditions=payload.past_conditions,
+        current_medications=payload.current_medications,
+        allergies=payload.allergies,
+        extra_history=payload.extra_history,
+        age=payload.age,
+        gender=payload.gender,
     )
 

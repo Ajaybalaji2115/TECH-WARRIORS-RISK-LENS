@@ -1382,3 +1382,171 @@ def answer_platform_help(
         fallback["suggested_page"] = "dashboard"
 
     return fallback
+
+
+def advise_safe_medications(
+    new_condition: str,
+    question: str = "",
+    past_conditions: list[str] | None = None,
+    current_medications: list[str] | None = None,
+    allergies: str = "",
+    extra_history: str = "",
+    age: float | None = None,
+    gender: str = "",
+) -> dict[str, Any]:
+    """Suggest safer medication classes/options for a new condition without worsening past medical history."""
+    condition = (new_condition or "").strip()
+    user_q = (question or "").strip()
+    past_list = [str(c).strip() for c in (past_conditions or []) if str(c).strip()]
+    med_list = [str(m).strip() for m in (current_medications or []) if str(m).strip()]
+    allergy_text = (allergies or "").strip()
+    extra_text = (extra_history or "").strip()
+
+    combined_history = ", ".join(past_list) if past_list else "None recorded in chart"
+    combined_meds = ", ".join(med_list) if med_list else "None recorded in chart"
+    combined_allergies = allergy_text if allergy_text and allergy_text.lower() != "no known allergies recorded" else "None recorded"
+    if extra_text:
+        combined_history = f"{combined_history}; Additional context: {extra_text}" if past_list else extra_text
+
+    # Safe deterministic baseline fallback (used if NVIDIA NIM is unreachable)
+    lower_hist = f"{combined_history} {combined_allergies} {combined_meds}".lower()
+    lower_cond = condition.lower()
+    fallback_avoid: list[dict[str, str]] = []
+    fallback_safe: list[dict[str, str]] = []
+
+    if any(k in lower_hist for k in ["ckd", "kidney", "renal", "gastr", "ulcer", "gerd", "hypertension", "heart", "chf", "asthma"]):
+        fallback_avoid.append({
+            "name": "NSAIDs (e.g., Ibuprofen, Diclofenac, Naproxen)",
+            "conflict_with": "Kidney, stomach, blood pressure, or heart history",
+            "side_effect_risk": "Can worsen kidney function, trigger stomach bleeding/ulcers, or raise blood pressure.",
+        })
+    if "penicillin" in lower_hist:
+        fallback_avoid.append({
+            "name": "Penicillin / Amoxicillin antibiotics",
+            "conflict_with": "Recorded Penicillin allergy",
+            "side_effect_risk": "Risk of allergic rash or severe reaction.",
+        })
+    if any(k in lower_hist for k in ["diabetes", "glucose", "hba1c"]):
+        fallback_avoid.append({
+            "name": "Systemic corticosteroids (e.g., high-dose Prednisone)",
+            "conflict_with": "Diabetes history",
+            "side_effect_risk": "Can spike blood sugar significantly without close monitoring.",
+        })
+    if any(k in lower_cond for k in ["pain", "fever", "headache", "migraine", "arthritis", "joint"]):
+        fallback_safe.append({
+            "name": "Acetaminophen / Paracetamol (dose-adjusted)",
+            "purpose": "Pain and fever relief",
+            "why_safe_for_history": "Generally gentler on the stomach, kidneys, and blood pressure than NSAIDs (confirm safe dose with liver status).",
+        })
+        fallback_safe.append({
+            "name": "Topical options (e.g., Lidocaine patch or gentle compress)",
+            "purpose": "Localized pain relief",
+            "why_safe_for_history": "Minimal whole-body absorption, reducing drug-interaction risk with past conditions.",
+        })
+    elif any(k in lower_cond for k in ["gerd", "acid", "acidity", "reflux", "ulcer", "stomach"]):
+        fallback_safe.append({
+            "name": "Famotidine (H2 blocker) or doctor-guided PPI",
+            "purpose": "Acid reflux and stomach protection",
+            "why_safe_for_history": "Often has fewer drug interactions than high-dose long-term PPIs when carefully selected.",
+        })
+    else:
+        fallback_safe.append({
+            "name": "Targeted first-line option chosen by your doctor",
+            "purpose": f"Treatment for {condition or 'the new condition'}",
+            "why_safe_for_history": "Requires checking liver/kidney labs, allergies, and current medications before selecting an exact drug.",
+        })
+
+    if not fallback_avoid:
+        fallback_avoid.append({
+            "name": "Unchecked OTC combinations (painkillers / steroids / herbal blends)",
+            "conflict_with": "General medical safety",
+            "side_effect_risk": "May interact with current prescriptions or hidden sensitivities.",
+        })
+
+    fallback: dict[str, Any] = {
+        "new_condition": condition,
+        "direct_answer": (
+            f"For {condition or 'this new condition'}, safer initial choices depend on avoiding triggers related to your history "
+            f"({combined_history[:160]}). Always confirm the exact medicine and dose with your prescribing doctor before starting."
+        ),
+        "suggested_medications": fallback_safe,
+        "avoid_medications": fallback_avoid,
+        "precautions": [
+            "Share your complete past conditions, allergies, and active medicines before taking any new drug.",
+            "Ask your doctor if kidney or liver dose adjustments are needed.",
+            "Watch for new rash, swelling, stomach pain, dizziness, or breathing trouble.",
+        ],
+        "when_to_see_doctor": "Seek urgent medical care for severe allergic reactions, chest pain, breathing difficulty, heavy bleeding, or sudden confusion.",
+        "disclaimer": "Educational AI guidance only — never start, stop, or change prescription medicines without a licensed doctor's approval.",
+        "engine_source": "RULE_BASED_FALLBACK",
+    }
+
+    patient_context = {
+        "new_disease_or_symptom": condition,
+        "specific_question": user_q or f"What medications are safer for {condition} without causing side effects for my past medical history?",
+        "age": age,
+        "gender": gender or "Not specified",
+        "past_and_active_conditions": combined_history,
+        "current_medications": combined_meds,
+        "allergies": combined_allergies,
+    }
+
+    parsed, used_model = _call_nvidia_json(
+        system_prompt=(
+            "You are a careful, patient-friendly clinical medication-safety AI assistant.\n"
+            "Your job: Given a patient's NEW disease/symptom and their PAST medical history, active conditions, current medications, and allergies:\n"
+            "1. Clearly answer their question in plain, direct, reassuring English (NO medical jargon walls).\n"
+            "2. Suggest 2 to 4 generally safer medication options/classes that avoid side effects or flare-ups for their specific past history.\n"
+            "3. Explicitly warn about 2 to 4 medications/classes to AVOID or use with extra caution because of their past conditions, allergies, or current medications.\n"
+            "4. Give 2 to 4 practical precautions and questions to ask their doctor.\n"
+            "5. If the patient has NO recorded past history, still give safe general options and mention which conditions (like kidney disease, ulcers, asthma, liver disease, allergies) should be double-checked.\n"
+            "6. NEVER give dangerous exact dosing for prescription drugs or tell the patient to stop prescribed medicines on their own."
+        ),
+        user_prompt=(
+            "Return STRICTLY a valid JSON object with these exact keys:\n"
+            "- direct_answer (string: 2-4 clear, direct sentences answering the patient's question and naming the safest approach)\n"
+            "- suggested_medications (array of 2-4 objects: {name, purpose, why_safe_for_history})\n"
+            "- avoid_medications (array of 2-4 objects: {name, conflict_with, side_effect_risk})\n"
+            "- precautions (array of 2-4 short, clear strings)\n"
+            "- when_to_see_doctor (string: 1 short sentence describing red flags)\n"
+            "- disclaimer (string: 1 short sentence reminding to confirm with a doctor)\n\n"
+            f"PATIENT CONTEXT:\n{json.dumps(patient_context)}"
+        ),
+        max_tokens=900,
+    )
+
+    if parsed:
+        if isinstance(parsed.get("direct_answer"), str) and parsed["direct_answer"].strip():
+            fallback["direct_answer"] = parsed["direct_answer"].strip()
+        if isinstance(parsed.get("suggested_medications"), list) and parsed["suggested_medications"]:
+            cleaned_safe = []
+            for item in parsed["suggested_medications"][:4]:
+                if isinstance(item, dict) and item.get("name"):
+                    cleaned_safe.append({
+                        "name": str(item.get("name", "")).strip(),
+                        "purpose": str(item.get("purpose", "")).strip(),
+                        "why_safe_for_history": str(item.get("why_safe_for_history", "")).strip(),
+                    })
+            if cleaned_safe:
+                fallback["suggested_medications"] = cleaned_safe
+        if isinstance(parsed.get("avoid_medications"), list) and parsed["avoid_medications"]:
+            cleaned_avoid = []
+            for item in parsed["avoid_medications"][:4]:
+                if isinstance(item, dict) and item.get("name"):
+                    cleaned_avoid.append({
+                        "name": str(item.get("name", "")).strip(),
+                        "conflict_with": str(item.get("conflict_with", "")).strip(),
+                        "side_effect_risk": str(item.get("side_effect_risk", "")).strip(),
+                    })
+            if cleaned_avoid:
+                fallback["avoid_medications"] = cleaned_avoid
+        if isinstance(parsed.get("precautions"), list) and parsed["precautions"]:
+            fallback["precautions"] = [str(p).strip() for p in parsed["precautions"][:4] if str(p).strip()]
+        if isinstance(parsed.get("when_to_see_doctor"), str) and parsed["when_to_see_doctor"].strip():
+            fallback["when_to_see_doctor"] = parsed["when_to_see_doctor"].strip()
+        if isinstance(parsed.get("disclaimer"), str) and parsed["disclaimer"].strip():
+            fallback["disclaimer"] = parsed["disclaimer"].strip()
+        if used_model:
+            fallback["engine_source"] = f"NVIDIA_NIM ({used_model})"
+
+    return fallback

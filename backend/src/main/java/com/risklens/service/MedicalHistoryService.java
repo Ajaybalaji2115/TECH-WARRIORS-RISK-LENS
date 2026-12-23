@@ -7,7 +7,9 @@ import com.risklens.repository.*;
 import com.risklens.security.CareRbacPolicy.CareRole;
 import jakarta.annotation.PostConstruct;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -33,6 +35,7 @@ public class MedicalHistoryService {
     private final CareTeamAssignmentRepository assignmentRepository;
     private final CareUserRepository userRepository;
     private final AlertsCareTeamService alertsCareTeamService;
+    private final RestClient mlRestClient;
 
     public MedicalHistoryService(
             MedicalConditionHistoryRepository conditionRepository,
@@ -44,7 +47,8 @@ public class MedicalHistoryService {
             PatientDocumentRepository documentRepository,
             CareTeamAssignmentRepository assignmentRepository,
             CareUserRepository userRepository,
-            AlertsCareTeamService alertsCareTeamService
+            AlertsCareTeamService alertsCareTeamService,
+            RestClient mlRestClient
     ) {
         this.conditionRepository = conditionRepository;
         this.eventRepository = eventRepository;
@@ -56,6 +60,7 @@ public class MedicalHistoryService {
         this.assignmentRepository = assignmentRepository;
         this.userRepository = userRepository;
         this.alertsCareTeamService = alertsCareTeamService;
+        this.mlRestClient = mlRestClient;
     }
 
     @PostConstruct
@@ -1403,6 +1408,91 @@ public class MedicalHistoryService {
             return Long.parseLong(raw.trim());
         } catch (NumberFormatException ex) {
             return null;
+        }
+    }
+
+    public Map<String, Object> adviseSafeMedications(
+            String rawPatientCode,
+            Map<String, Object> body,
+            String roleHeader,
+            String userIdHeader,
+            String userNameHeader,
+            String actorPatientCodeHeader
+    ) {
+        String code = normalizeCode(rawPatientCode);
+        CareRole role = CareRole.fromHeader(roleHeader);
+        if (role == CareRole.PATIENT) {
+            String ownCode = normalizeCode(actorPatientCodeHeader);
+            if (!ownCode.isBlank() && !ownCode.equals(code)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Patients may only query their own medical history.");
+            }
+        } else {
+            // Reuses existing longitudinal history access rules for non-patients
+            getPatientMedicalHistory(code, null, null, null, null, roleHeader, userIdHeader, userNameHeader, actorPatientCodeHeader);
+        }
+
+        String newCondition = body.get("newCondition") != null ? String.valueOf(body.get("newCondition")).trim() : "";
+        String question = body.get("question") != null ? String.valueOf(body.get("question")).trim() : "";
+        String extraHistory = body.get("extraHistory") != null ? String.valueOf(body.get("extraHistory")).trim() : "";
+        String extraAllergies = body.get("extraAllergies") != null ? String.valueOf(body.get("extraAllergies")).trim() : "";
+
+        if (newCondition.isBlank() && question.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a new condition or question.");
+        }
+
+        List<MedicalConditionHistory> conds = conditionRepository.findByPatientCodeIgnoreCaseOrderByDiagnosisDateAscIdAsc(code);
+        List<String> pastConditions = new ArrayList<>();
+        List<String> currentMeds = new ArrayList<>();
+        List<String> allergyParts = new ArrayList<>();
+
+        for (MedicalConditionHistory c : conds) {
+            String status = hasText(c.getStatus()) ? c.getStatus() : "ACTIVE";
+            pastConditions.add(c.getDiseaseName() + " (" + status + ")");
+            if (hasText(c.getMedicationHistory())) {
+                currentMeds.add(c.getDiseaseName() + ": " + c.getMedicationHistory());
+            }
+            if (hasText(c.getAllergies())) {
+                allergyParts.add(c.getAllergies().trim());
+            }
+        }
+        if (!extraAllergies.isBlank()) {
+            allergyParts.add(extraAllergies);
+        }
+
+        List<PatientAssessment> assessments = assessmentRepository.findByPatientCodeIgnoreCaseOrderByCreatedAtAsc(code);
+        Double age = null;
+        String gender = "";
+        if (!assessments.isEmpty()) {
+            PatientAssessment latest = assessments.get(assessments.size() - 1);
+            age = latest.getAge();
+            gender = latest.getGender() != null ? latest.getGender() : "";
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("new_condition", newCondition.isBlank() ? question : newCondition);
+        payload.put("question", question);
+        payload.put("past_conditions", pastConditions);
+        payload.put("current_medications", currentMeds);
+        payload.put("allergies", String.join("; ", allergyParts));
+        payload.put("extra_history", extraHistory);
+        payload.put("age", age);
+        payload.put("gender", gender);
+
+        try {
+            Map<String, Object> res = mlRestClient.post()
+                    .uri("/safe-medication-advisor")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(new org.springframework.core.ParameterizedTypeReference<>() {});
+            return res != null ? res : Map.of("direct_answer", "Unable to generate medication guidance right now.");
+        } catch (Exception ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "AI medication advisor is temporarily unavailable: " + ex.getMessage(),
+                    ex
+            );
         }
     }
 

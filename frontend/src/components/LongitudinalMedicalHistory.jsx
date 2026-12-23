@@ -15,14 +15,18 @@ import {
   MessageSquarePlus,
   Pill,
   Plus,
+  RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   XCircle,
 } from 'lucide-react';
 import {
   addMedicalCondition,
   addMedicalEvent,
+  askSafeMedicationAdvisor,
   fetchLongitudinalHistory,
   reviewMedicalAmendment,
   submitMedicalAmendment,
@@ -66,6 +70,38 @@ export default function LongitudinalMedicalHistory({ patientCode, activeActor })
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [sectionTab, setSectionTab] = useState('timeline'); // timeline | medications | hospitalizations | complications | notes | reports | amendments
+
+  // AI Safe Medication Advisor (for new disease vs past medical history)
+  const [advCondition, setAdvCondition] = useState('');
+  const [advExtraHistory, setAdvExtraHistory] = useState('');
+  const [advExtraAllergies, setAdvExtraAllergies] = useState('');
+  const [advQuestion, setAdvQuestion] = useState('');
+  const [advLoading, setAdvLoading] = useState(false);
+  const [advError, setAdvError] = useState('');
+  const [advResult, setAdvResult] = useState(null);
+
+  async function handleAskSafeMeds(e) {
+    if (e) e.preventDefault();
+    if (!advCondition.trim() && !advQuestion.trim()) {
+      setAdvError('Enter a new disease/symptom or question.');
+      return;
+    }
+    setAdvLoading(true);
+    setAdvError('');
+    try {
+      const res = await askSafeMedicationAdvisor(patientCode, {
+        newCondition: advCondition.trim(),
+        extraHistory: advExtraHistory.trim(),
+        extraAllergies: advExtraAllergies.trim(),
+        question: advQuestion.trim(),
+      });
+      setAdvResult(res);
+    } catch (err2) {
+      setAdvError(err2.message || 'Unable to get medication guidance right now.');
+    } finally {
+      setAdvLoading(false);
+    }
+  }
 
   // Doctor: Add New Diagnosis form (preserves all prior diagnoses!)
   const [showAddDiag, setShowAddDiag] = useState(false);
@@ -330,91 +366,86 @@ export default function LongitudinalMedicalHistory({ patientCode, activeActor })
         </div>
       )}
 
-      {/* 1. MEDICAL SUMMARY & RISKLENS SCORE ISOLATION GUARD */}
+      {/* 1. MEDICAL SUMMARY */}
       <section className="card lmh-summary-card">
         <div className="card-header">
           <div>
             <h3 className="card-title">
               <HeartPulse size={19} color="#0f766e" />
-              Longitudinal Medical Summary — {data.patientName} ({data.patientCode})
+              {role === 'PATIENT'
+                ? `${data.patientName} (${data.patientCode})`
+                : `Longitudinal Medical Summary — ${data.patientName} (${data.patientCode})`}
             </h3>
-            <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
-              Multi-year coexisting diagnosis tracking with immutable event preservation &amp; strict RBAC.
-            </p>
           </div>
-          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="rbac-role-badge role-{role}">{role} ACCESS</span>
-            {caps.canEditDiagnosis ? (
-              <button
-                type="button"
-                className="new-assess-btn"
-                onClick={() => setShowAddDiag((v) => !v)}
-              >
-                <Plus size={14} />
-                {showAddDiag ? 'Close Diagnosis Form' : 'Add New Diagnosis'}
-              </button>
-            ) : (
-              <span className="field-tag">
-                <Lock size={11} style={{ marginRight: '0.25rem', verticalAlign: 'middle' }} />
-                Diagnoses Read-Only ({role})
-              </span>
-            )}
-          </div>
+          {role !== 'PATIENT' && (
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className={`rbac-role-badge role-${role}`}>{role} ACCESS</span>
+              {caps.canEditDiagnosis && (
+                <button
+                  type="button"
+                  className="new-assess-btn"
+                  onClick={() => setShowAddDiag((v) => !v)}
+                >
+                  <Plus size={14} />
+                  {showAddDiag ? 'Close Diagnosis Form' : 'Add New Diagnosis'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Allergies Highlight Strip (vital for Doctors) */}
+        {/* Allergies Highlight Strip */}
         <div className="lmh-allergy-bar">
           <AlertTriangle size={15} color="#b45309" />
-          <strong>Allergies &amp; Contraindications:</strong>
+          <strong>Allergies:</strong>
           <span>{data.allergiesSummary}</span>
         </div>
 
-        {/* 6 Summary Counters */}
+        {/* Summary Counters — Clean 4 KPIs for Patient, full 6 for Staff */}
         <div className="lmh-kpi-row">
           <div className="lmh-kpi">
             <span>Active Diseases</span>
             <strong>{sum.activeConditions ?? 0}</strong>
-            <small>Coexisting today</small>
           </div>
           <div className="lmh-kpi">
-            <span>Historical / Resolved</span>
+            <span>Past / Resolved</span>
             <strong>{(sum.resolvedOrHistorical ?? 0) + (sum.inRemission ?? 0)}</strong>
-            <small>{sum.inRemission ?? 0} in remission</small>
           </div>
-          <div className="lmh-kpi">
-            <span>Longest Duration</span>
-            <strong>{rc.longestDiseaseDuration || 'N/A'}</strong>
-            <small>Continuity span</small>
-          </div>
+          {role !== 'PATIENT' && (
+            <div className="lmh-kpi">
+              <span>Longest Duration</span>
+              <strong>{rc.longestDiseaseDuration || 'N/A'}</strong>
+            </div>
+          )}
           <div className="lmh-kpi">
             <span>Hospitalizations</span>
             <strong>{sum.hospitalizationEvents ?? 0}</strong>
-            <small>Timeline admissions</small>
           </div>
+          {role !== 'PATIENT' && (
+            <div className="lmh-kpi">
+              <span>Complications</span>
+              <strong>{sum.complicationsCount ?? 0}</strong>
+            </div>
+          )}
           <div className="lmh-kpi">
-            <span>Complications</span>
-            <strong>{sum.complicationsCount ?? 0}</strong>
-            <small>Recorded events</small>
-          </div>
-          <div className="lmh-kpi">
-            <span>Current Risk Score</span>
+            <span>Risk Score</span>
             <strong>
               {rc.latestRiskScore != null ? `${rc.latestRiskScore.toFixed(1)}` : 'N/A'}
             </strong>
-            <small>{rc.latestRiskLevel || 'Unassessed'} tier</small>
           </div>
         </div>
 
-        {/* RiskLens Risk Isolation Explanation (Never Inflates Existing Score) */}
-        <div className="lmh-guard-banner">
-          <ShieldCheck size={16} color="#0f766e" />
-          <div>
-            <strong>Risk Score Isolation Guard:</strong> {rc.doubleCountGuardNote}{' '}
-            <span className="field-tag" style={{ marginLeft: '0.35rem' }}>
-              Active LightGBM conditionCount = {rc.activeAssessmentConditionCount ?? 'N/A'} | Longitudinal Active = {rc.activeHistoryConditionCount} | Historical Preserved = {rc.historicalOrResolvedCount}
-            </span>
+        {role !== 'PATIENT' && (
+          <div className="lmh-guard-banner">
+            <ShieldCheck size={16} color="#0f766e" />
+            <div>
+              <strong>Risk Score Isolation Guard:</strong> {rc.doubleCountGuardNote}{' '}
+              <span className="field-tag" style={{ marginLeft: '0.35rem' }}>
+                Active LightGBM conditionCount = {rc.activeAssessmentConditionCount ?? 'N/A'} | Longitudinal Active = {rc.activeHistoryConditionCount} | Historical Preserved = {rc.historicalOrResolvedCount}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* DOCTOR ONLY: ADD NEW DIAGNOSIS PANEL */}
@@ -869,21 +900,170 @@ export default function LongitudinalMedicalHistory({ patientCode, activeActor })
             )}
           </section>
 
-          {/* RIGHT SIDE: ROLE-SCOPED LOGGING WORKFLOW */}
-          <section className="card">
-            {caps.canAddNursingObservation || caps.canAddCoordinationNote || caps.canEditDiagnosis ? (
-              <>
-                <div className="card-header">
-                  <h3 className="card-title">
-                    <ClipboardList size={18} color="#0f766e" />
-                    {role === 'NURSE'
-                      ? 'Record Nursing Observation & Vital Signs'
-                      : role === 'CARE_MANAGER'
-                      ? 'Add Care Coordination / Follow-Up Note'
-                      : 'Record Clinical Timeline Event'}
-                  </h3>
+          {/* RIGHT SIDE: AI SAFE MEDICATION ADVISOR (New Disease vs Past Medical History) */}
+          <section className="card safe-med-card">
+            <div className="card-header" style={{ marginBottom: '0.65rem' }}>
+              <div>
+                <h3 className="card-title">
+                  <Sparkles size={18} color="#0f766e" />
+                  AI Safe Medication Advisor
+                </h3>
+                <p className="whatif-helper" style={{ margin: '0.2rem 0 0' }}>
+                  Checks safer medications for a new disease against your past history ({data.allConditions.length} recorded condition{data.allConditions.length === 1 ? '' : 's'}).
+                </p>
+              </div>
+            </div>
+
+            <div className="preset-row" style={{ marginBottom: '0.7rem' }}>
+              {['Joint Pain', 'Migraine', 'Acidity / GERD', 'Fever & Cold'].map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  className="preset-btn"
+                  onClick={() => {
+                    setAdvCondition(sample);
+                    setAdvError('');
+                  }}
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleAskSafeMeds} className="safe-med-form">
+              <label>
+                New Disease / Symptom *
+                <input
+                  type="text"
+                  placeholder="e.g. Joint pain, Migraine, Type 2 Diabetes..."
+                  value={advCondition}
+                  onChange={(e) => setAdvCondition(e.target.value)}
+                />
+              </label>
+              <label>
+                Extra Past History (optional)
+                <input
+                  type="text"
+                  placeholder="e.g. Kidney issue, BP, Gastritis, Asthma"
+                  value={advExtraHistory}
+                  onChange={(e) => setAdvExtraHistory(e.target.value)}
+                />
+              </label>
+              <label>
+                Allergies (optional)
+                <input
+                  type="text"
+                  placeholder="e.g. Penicillin, Sulfa, NSAIDs"
+                  value={advExtraAllergies}
+                  onChange={(e) => setAdvExtraAllergies(e.target.value)}
+                />
+              </label>
+              <label>
+                Your Question (optional)
+                <textarea
+                  rows={2}
+                  placeholder="e.g. Which medicine is safer without harming my past conditions?"
+                  value={advQuestion}
+                  onChange={(e) => setAdvQuestion(e.target.value)}
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="score-cta-primary"
+                disabled={advLoading}
+                style={{ width: '100%', justifyContent: 'center' }}
+              >
+                {advLoading ? (
+                  <RefreshCw size={15} className="priority-spin" />
+                ) : (
+                  <Sparkles size={15} />
+                )}
+                {advLoading ? 'Checking Past History...' : 'Check Safe Medications'}
+              </button>
+            </form>
+
+            {advError && (
+              <div className="alert-banner" style={{ marginTop: '0.75rem' }}>
+                <AlertTriangle size={15} />
+                <span>{advError}</span>
+              </div>
+            )}
+
+            {advResult && (
+              <div className="safe-med-results">
+                <div className="safe-med-answer">
+                  <strong>Answer</strong>
+                  <p>{advResult.direct_answer}</p>
                 </div>
-                <form onSubmit={handleAddEvent} className="p360-form">
+
+                {(advResult.suggested_medications || []).length > 0 && (
+                  <div className="safe-med-group">
+                    <div className="safe-med-group-title safe">
+                      <CheckCircle2 size={14} /> Safer Options
+                    </div>
+                    <div className="safe-med-cards">
+                      {advResult.suggested_medications.map((m, idx) => (
+                        <div key={idx} className="safe-med-item safe">
+                          <strong>{m.name}</strong>
+                          {m.purpose && <span className="safe-med-purpose">{m.purpose}</span>}
+                          {m.why_safe_for_history && <p>{m.why_safe_for_history}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(advResult.avoid_medications || []).length > 0 && (
+                  <div className="safe-med-group">
+                    <div className="safe-med-group-title avoid">
+                      <ShieldAlert size={14} /> Avoid / Use Caution
+                    </div>
+                    <div className="safe-med-cards">
+                      {advResult.avoid_medications.map((m, idx) => (
+                        <div key={idx} className="safe-med-item avoid">
+                          <strong>{m.name}</strong>
+                          {m.conflict_with && (
+                            <span className="safe-med-conflict">Conflict: {m.conflict_with}</span>
+                          )}
+                          {m.side_effect_risk && <p>{m.side_effect_risk}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(advResult.precautions || []).length > 0 && (
+                  <div className="safe-med-group">
+                    <div className="safe-med-group-title info">Precautions</div>
+                    <ul className="safe-med-precautions">
+                      {advResult.precautions.map((pt, i) => (
+                        <li key={i}>{pt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {advResult.when_to_see_doctor && (
+                  <div className="safe-med-redflag">
+                    <AlertTriangle size={14} />
+                    <span>{advResult.when_to_see_doctor}</span>
+                  </div>
+                )}
+
+                <p className="safe-med-disclaimer">
+                  {advResult.disclaimer ||
+                    'Educational AI guidance only — confirm with your doctor before taking any medication.'}
+                </p>
+              </div>
+            )}
+
+            {(caps.canAddNursingObservation || caps.canAddCoordinationNote || caps.canEditDiagnosis) && (
+              <details className="safe-med-log-details">
+                <summary>
+                  <ClipboardList size={14} /> Record Clinical Timeline Event
+                </summary>
+                <form onSubmit={handleAddEvent} className="p360-form" style={{ marginTop: '0.65rem' }}>
                   <select
                     value={eventForm.eventType}
                     onChange={(e) => setEventForm((p) => ({ ...p, eventType: e.target.value }))}
@@ -929,60 +1109,21 @@ export default function LongitudinalMedicalHistory({ patientCode, activeActor })
                   />
                   <input
                     required
-                    placeholder="Event title (e.g. Post-discharge vitals & adherence check)"
+                    placeholder="Event title"
                     value={eventForm.title}
                     onChange={(e) => setEventForm((p) => ({ ...p, title: e.target.value }))}
                   />
                   <textarea
-                    rows={3}
-                    placeholder="Clinical observations, care-gap notes, or follow-up plan..."
+                    rows={2}
+                    placeholder="Notes..."
                     value={eventForm.description}
                     onChange={(e) => setEventForm((p) => ({ ...p, description: e.target.value }))}
                   />
-                  {(role === 'NURSE' || role === 'DOCTOR') && (
-                    <input
-                      placeholder="Vitals snapshot (e.g. BP 128/82, HR 76, SpO2 98%)"
-                      value={eventForm.vitalsSnapshot}
-                      onChange={(e) =>
-                        setEventForm((p) => ({ ...p, vitalsSnapshot: e.target.value }))
-                      }
-                    />
-                  )}
-                  {role === 'DOCTOR' && (
-                    <>
-                      <input
-                        placeholder="Medication change (optional)"
-                        value={eventForm.medicationDelta}
-                        onChange={(e) =>
-                          setEventForm((p) => ({ ...p, medicationDelta: e.target.value }))
-                        }
-                      />
-                      <input
-                        placeholder="Hospital / facility (optional)"
-                        value={eventForm.hospitalizationFacility}
-                        onChange={(e) =>
-                          setEventForm((p) => ({
-                            ...p,
-                            hospitalizationFacility: e.target.value,
-                          }))
-                        }
-                      />
-                    </>
-                  )}
                   <button type="submit" className="submit-btn">
-                    Append to Chronological Timeline
+                    Append to Timeline
                   </button>
                 </form>
-              </>
-            ) : (
-              <div>
-                <h3 className="card-title">
-                  <Lock size={17} color="#0f766e" /> Verified Record Protection
-                </h3>
-                <p className="whatif-helper">
-                  Verified diagnoses and historical events cannot be modified directly by patients. If you notice an inaccuracy, open <strong>Corrections &amp; Amendments</strong> to submit a formal review request to your Doctor.
-                </p>
-              </div>
+              </details>
             )}
           </section>
         </div>
