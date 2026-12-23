@@ -126,7 +126,7 @@ export default function LoginPage({ onAuthenticated }) {
   }
 
   useEffect(() => {
-    if (selectedRole !== 'PATIENT') return undefined;
+    if (!selectedRole) return undefined;
     let cancelled = false;
     let timer = null;
 
@@ -148,7 +148,7 @@ export default function LoginPage({ onAuthenticated }) {
           setAuthError('');
           try {
             const authRes = await loginWithGoogleToken(response.credential);
-            if (authRes.role !== 'PATIENT') {
+            if (selectedRole && authRes.role !== selectedRole) {
               setAuthError(
                 `This Google account is registered as ${authRes.role}. Please use the ${authRes.role} portal.`
               );
@@ -404,26 +404,25 @@ export default function LoginPage({ onAuthenticated }) {
                   </button>
                 </form>
 
+                <div className="hl-google-divider">
+                  <span>or continue with Google</span>
+                </div>
+
+                <div className="hl-google-btn-holder">
+                  <div ref={googleBtnRef} />
+                  {!gsiReady && (
+                    <button
+                      type="button"
+                      className="hl-google-fallback"
+                      onClick={() => window.google?.accounts?.id?.prompt?.()}
+                    >
+                      Continue with Google
+                    </button>
+                  )}
+                </div>
+
                 {selectedRole === 'PATIENT' && (
-                  <>
-                    <div className="hl-google-divider">
-                      <span>or continue with Google</span>
-                    </div>
-
-                    <div className="hl-google-btn-holder">
-                      <div ref={googleBtnRef} />
-                      {!gsiReady && (
-                        <button
-                          type="button"
-                          className="hl-google-fallback"
-                          onClick={() => window.google?.accounts?.id?.prompt?.()}
-                        >
-                          Continue with Google
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="hl-seg-bar" role="tablist" aria-label="Authentication Mode">
+                  <div className="hl-seg-bar" role="tablist" aria-label="Authentication Mode">
                       <button
                         type="button"
                         role="tab"
@@ -451,7 +450,6 @@ export default function LoginPage({ onAuthenticated }) {
                         <span>Patient Sign Up</span>
                       </button>
                     </div>
-                  </>
                 )}
 
                 <div className="hl-dev-credit">

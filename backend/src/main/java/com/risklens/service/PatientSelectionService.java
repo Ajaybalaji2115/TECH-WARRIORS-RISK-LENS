@@ -44,8 +44,8 @@ public class PatientSelectionService {
 
     public static final int MAX_PATIENTS_PER_DOCTOR = 15;
 
-    private int countAssignedPatientsForDoctor(CareUser doctor) {
-        if (doctor == null) return 0;
+    private Set<String> getAssignedPatientCodesForDoctor(CareUser doctor) {
+        if (doctor == null) return Collections.emptySet();
         Set<String> codes = new HashSet<>();
         for (CareTeamAssignment a : assignmentRepository.findAllByOrderByUpdatedAtDesc()) {
             if (a.getPatientCode() == null || a.getPatientCode().isBlank()) continue;
@@ -57,11 +57,30 @@ public class PatientSelectionService {
                 codes.add(a.getPatientCode().trim().toUpperCase(Locale.ROOT));
             }
         }
-        return codes.size();
+        return codes;
+    }
+
+    private int countAssignedPatientsForDoctor(CareUser doctor) {
+        return getAssignedPatientCodesForDoctor(doctor).size();
+    }
+
+    private int countEmergencyCasesForDoctor(CareUser doctor) {
+        int count = 0;
+        for (String code : getAssignedPatientCodesForDoctor(doctor)) {
+            List<PatientAssessment> list = assessmentRepository.findByPatientCodeIgnoreCaseOrderByCreatedAtAsc(code);
+            if (!list.isEmpty()) {
+                Double score = list.get(list.size() - 1).getRiskScore();
+                if (score != null && score > AlertsCareTeamService.EMERGENCY_RISK_THRESHOLD) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     private Map<String, Object> toDoctorDirectoryEntry(CareUser doctor) {
         int assignedCount = countAssignedPatientsForDoctor(doctor);
+        int emergencyCount = countEmergencyCasesForDoctor(doctor);
         boolean active = "ACTIVE".equalsIgnoreCase(doctor.getStatus());
         String availStatus = doctor.getAvailabilityStatus() != null && !doctor.getAvailabilityStatus().isBlank()
                 ? doctor.getAvailabilityStatus().trim().toUpperCase(Locale.ROOT)
@@ -90,6 +109,7 @@ public class PatientSelectionService {
         map.put("bio", doctor.getBio());
         map.put("phoneNumber", doctor.getPhoneNumber());
         map.put("assignedPatientsCount", assignedCount);
+        map.put("emergencyCasesCount", emergencyCount);
         map.put("maxPatients", MAX_PATIENTS_PER_DOCTOR);
         map.put("remainingSlots", Math.max(0, MAX_PATIENTS_PER_DOCTOR - assignedCount));
         map.put("available", available);
@@ -322,8 +342,10 @@ public class PatientSelectionService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Decision must be ACCEPTED or REJECTED.");
         }
 
-        // Enforce 15-patient maximum before accepting
-        if ("ACCEPTED".equals(decision) && "DOCTOR".equalsIgnoreCase(req.getProfessionalRole())) {
+        // Enforce 15-patient maximum before accepting (emergency cases > 95 bypass the regular cap)
+        boolean isEmergencyCase = req.getPatientRiskScore() != null
+                && req.getPatientRiskScore() > AlertsCareTeamService.EMERGENCY_RISK_THRESHOLD;
+        if ("ACCEPTED".equals(decision) && "DOCTOR".equalsIgnoreCase(req.getProfessionalRole()) && !isEmergencyCase) {
             CareUser doc = userRepository.findById(req.getProfessionalId()).orElse(null);
             if (doc != null && countAssignedPatientsForDoctor(doc) >= MAX_PATIENTS_PER_DOCTOR) {
                 throw new ResponseStatusException(

@@ -8,12 +8,14 @@ import {
   Mail,
   Phone,
   Search,
+  ShieldCheck,
   Stethoscope,
   UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  fetchMyInsurancePolicies,
   fetchScopedSelectionRequests,
   fetchSelectionProfessionals,
   submitPatientSelection,
@@ -97,14 +99,16 @@ export default function PatientSelectionPortal({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [insuranceCount, setInsuranceCount] = useState(0);
 
   async function loadAll() {
     setLoading(true);
     setErr('');
     try {
-      const [pros, dash] = await Promise.all([
+      const [pros, dash, policies] = await Promise.all([
         fetchSelectionProfessionals(),
         fetchScopedSelectionRequests(),
+        fetchMyInsurancePolicies().catch(() => []),
       ]);
       setAvailableDoctors(pros.doctors || []);
       setAllDoctors(pros.allDoctors || pros.doctors || []);
@@ -112,6 +116,7 @@ export default function PatientSelectionPortal({
       setRequests(dash.requests || []);
       setSelectedTeam(dash.selectedTeam || null);
       setNotifications(dash.notifications || []);
+      setInsuranceCount(Array.isArray(policies) ? policies.length : 0);
       if (dash.patientCode) setPatientCode(dash.patientCode);
     } catch (e) {
       setErr(e.message || 'Unable to load doctors.');
@@ -391,6 +396,34 @@ export default function PatientSelectionPortal({
                 <ChannelPill channel={n.channel} />
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Add Insurance Policy Card (bottom of Patient Dashboard) */}
+      {mode === 'dashboard' && onNavigateTab && (
+        <section className="card" style={{ padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1.02rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldCheck size={19} color="#0f766e" />
+                Health Insurance Policy
+              </h3>
+              <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+                {insuranceCount > 0
+                  ? `You have ${insuranceCount} insurance ${insuranceCount === 1 ? 'policy' : 'policies'} on file. Add or review your coverage details.`
+                  : 'Add details about your health insurance policy so administrators can verify your coverage.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="new-assess-btn"
+              onClick={() => onNavigateTab('insurance')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <ShieldCheck size={15} />
+              Add Insurance Policy
+            </button>
           </div>
         </section>
       )}

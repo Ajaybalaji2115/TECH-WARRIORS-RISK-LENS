@@ -57,6 +57,7 @@ import AiClinicalLab from './components/AiClinicalLab';
 import AlertsCareTeamsPanel from './components/AlertsCareTeamsPanel';
 import DoctorPriorityQueue from './components/DoctorPriorityQueue';
 import IncomingRequestsPanel from './components/IncomingRequestsPanel';
+import InsurancePolicyForm from './components/InsurancePolicyForm';
 import LoginPage from './components/LoginPage';
 import LongitudinalMedicalHistory from './components/LongitudinalMedicalHistory';
 import MedicalRecordGovernance from './components/MedicalRecordGovernance';
@@ -717,6 +718,10 @@ export default function App() {
     teamselect: {
       title: 'Select Doctor',
       sub: 'Browse verified Doctors, submit assignment requests, and track multi-channel request updates.',
+    },
+    insurance: {
+      title: 'Insurance Policy',
+      sub: 'Add and manage your health insurance policy details for administrator review.',
     },
     calculator: {
       title: 'Patient Clinical Assessment',
@@ -1667,6 +1672,13 @@ export default function App() {
               mode="full"
               onNavigateTab={setActiveTab}
               onRequestsChanged={() => loadDashboard(searchQuery)}
+            />
+          )}
+
+          {effectiveTab === 'insurance' && (
+            <InsurancePolicyForm
+              activeActor={activeActor}
+              onBackToDashboard={() => setActiveTab('dashboard')}
             />
           )}
 

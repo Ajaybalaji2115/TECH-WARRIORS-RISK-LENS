@@ -84,6 +84,9 @@ public class AlertsCareTeamService {
             ensureDefaultAccount("ganeshsaravanan1905@gmail.com", "Ganesh Saravanan", "ADMIN", "Clinical Operations", 8, "Primary RiskLens system administrator.", null, defaultHash);
             ensureDefaultAccount("727723eucs059@skcet.ac.in", "Dr. Ganesh S", "DOCTOR", "Internal Medicine", 6, "Primary RiskLens physician.", null, defaultHash);
             ensureDefaultAccount("selvaraj06061974@gmail.com", "Selvaraj", "PATIENT", "Patient Portal", 0, "Registered RiskLens patient.", "RL-3001", defaultHash);
+            String ajayHash = PasswordUtil.hash("Ajay1234$");
+            ensureAccountWithPassword("ajaybalaji197@gmail.com", "Dr. Ajay Balaji", "DOCTOR", "General Medicine", 5, "RiskLens physician.", null, ajayHash);
+            ensureAccountWithPassword("ajaybalaji2115@gmail.com", "Ajay Balaji", "ADMIN", "Clinical Operations", 5, "RiskLens system administrator.", null, ajayHash);
             return;
         }
 
@@ -137,6 +140,31 @@ public class AlertsCareTeamService {
         ensureDefaultAccount("ganeshsaravanan1905@gmail.com", "Ganesh Saravanan", "ADMIN", "Clinical Operations", 8, "Primary RiskLens system administrator.", null, defaultHash);
         ensureDefaultAccount("727723eucs059@skcet.ac.in", "Dr. Ganesh S", "DOCTOR", "Internal Medicine", 6, "Primary RiskLens physician.", null, defaultHash);
         ensureDefaultAccount("selvaraj06061974@gmail.com", "Selvaraj", "PATIENT", "Patient Portal", 0, "Registered RiskLens patient.", "RL-3001", defaultHash);
+        String ajayHash = PasswordUtil.hash("Ajay1234$");
+        ensureAccountWithPassword("ajaybalaji197@gmail.com", "Dr. Ajay Balaji", "DOCTOR", "General Medicine", 5, "RiskLens physician.", null, ajayHash);
+        ensureAccountWithPassword("ajaybalaji2115@gmail.com", "Ajay Balaji", "ADMIN", "Clinical Operations", 5, "RiskLens system administrator.", null, ajayHash);
+    }
+
+    private void ensureAccountWithPassword(
+            String email,
+            String fullName,
+            String role,
+            String specialty,
+            int expYears,
+            String bio,
+            String patientCode,
+            String passwordHash
+    ) {
+        CareUser existing = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (existing == null) {
+            userRepository.save(createStaff(fullName, role, specialty, email.toLowerCase(Locale.ROOT), expYears, "AVAILABLE", bio, patientCode, passwordHash));
+            return;
+        }
+        existing.setRole(role);
+        existing.setStatus("ACTIVE");
+        existing.setAuthProvider("LOCAL");
+        existing.setPasswordHash(passwordHash);
+        userRepository.save(existing);
     }
 
     private void ensureDefaultAccount(
@@ -261,12 +289,23 @@ public class AlertsCareTeamService {
         return getOverview();
     }
 
+    public static final double EMERGENCY_RISK_THRESHOLD = 95.0;
+
     public void evaluateAllPatientsInternal() {
         List<PatientAssessment> allAsc = assessmentRepository.findAllByOrderByCreatedAtAsc();
         Map<String, List<PatientAssessment>> byPatient = new LinkedHashMap<>();
         for (PatientAssessment item : allAsc) {
             String code = item.getPatientCode().trim().toUpperCase();
             byPatient.computeIfAbsent(code, k -> new ArrayList<>()).add(item);
+        }
+
+        Map<String, Double> latestRiskByPatient = new HashMap<>();
+        for (Map.Entry<String, List<PatientAssessment>> entry : byPatient.entrySet()) {
+            List<PatientAssessment> history = entry.getValue();
+            PatientAssessment latest = history.get(history.size() - 1);
+            if (latest.getRiskScore() != null) {
+                latestRiskByPatient.put(entry.getKey(), latest.getRiskScore());
+            }
         }
 
         for (Map.Entry<String, List<PatientAssessment>> entry : byPatient.entrySet()) {
@@ -283,6 +322,11 @@ public class AlertsCareTeamService {
                         : String.format("High risk score %.1f (>= %.0f threshold)", latest.getRiskScore(), highRiskThreshold);
                 upsertAlert(code, latest.getPatientName(), latest.getId(), latest.getRiskScore(),
                         "HIGH_RISK", "HIGH", reason);
+            }
+
+            // 1b. Emergency case (> 95) auto-assignment to doctor with 0 or minimum emergency cases
+            if (latest.getRiskScore() != null && latest.getRiskScore() > EMERGENCY_RISK_THRESHOLD) {
+                autoAssignEmergencyPatientIfNeeded(code, latest, latestRiskByPatient);
             }
 
             // 2. Risk escalation alert
@@ -307,6 +351,127 @@ public class AlertsCareTeamService {
                         "MISSED_FOLLOWUP", "MODERATE", reason);
             }
         }
+    }
+
+    private void autoAssignEmergencyPatientIfNeeded(
+            String patientCode,
+            PatientAssessment latest,
+            Map<String, Double> latestRiskByPatient
+    ) {
+        CareTeamAssignment existing = assignmentRepository.findByPatientCodeIgnoreCase(patientCode).orElse(null);
+        boolean alreadyHasDoctor = existing != null
+                && existing.getDoctorId() != null
+                && existing.getDoctorName() != null
+                && !existing.getDoctorName().isBlank()
+                && !"Pending Doctor".equalsIgnoreCase(existing.getDoctorName().trim());
+        if (alreadyHasDoctor) {
+            return;
+        }
+
+        List<CareUser> allDoctors = userRepository.findByRoleOrderByFullNameAsc("DOCTOR");
+        if (allDoctors.isEmpty()) {
+            return;
+        }
+
+        List<CareUser> activeDoctors = allDoctors.stream()
+                .filter(d -> "ACTIVE".equalsIgnoreCase(d.getStatus()))
+                .toList();
+        if (activeDoctors.isEmpty()) {
+            return;
+        }
+
+        List<CareUser> availableDoctors = activeDoctors.stream()
+                .filter(d -> d.getAvailabilityStatus() == null || d.getAvailabilityStatus().isBlank()
+                        || "AVAILABLE".equalsIgnoreCase(d.getAvailabilityStatus().trim()))
+                .toList();
+        List<CareUser> candidates = availableDoctors.isEmpty() ? activeDoctors : availableDoctors;
+
+        List<CareTeamAssignment> allAssignments = assignmentRepository.findAllByOrderByUpdatedAtDesc();
+        CareUser chosenDoctor = pickDoctorWithMinimumEmergencyCases(candidates, allAssignments, latestRiskByPatient);
+        if (chosenDoctor == null) {
+            return;
+        }
+
+        CareTeamAssignment assignment = existing != null ? existing : new CareTeamAssignment();
+        assignment.setPatientCode(patientCode);
+        assignment.setPatientName(latest.getPatientName());
+        assignment.setDoctorId(chosenDoctor.getId());
+        assignment.setDoctorName(chosenDoctor.getFullName());
+        assignment.setNextAction("URGENT: Emergency clinical review (Risk > 95)");
+        assignment.setNextActionDate(LocalDate.now().toString());
+        assignment.setStatus("ACTIVE");
+        assignment.setAssignedBy("Emergency Auto-Triage (Risk > 95)");
+        assignmentRepository.save(assignment);
+
+        String reason = String.format(
+                "Emergency case (risk %.1f > %.0f) auto-assigned to %s (minimum emergency caseload).",
+                latest.getRiskScore(), EMERGENCY_RISK_THRESHOLD, chosenDoctor.getFullName()
+        );
+        upsertAlert(patientCode, latest.getPatientName(), latest.getId(), latest.getRiskScore(),
+                "EMERGENCY_TRIAGE", "CRITICAL", reason);
+        recordHistory(patientCode, latest.getPatientName(), "EMERGENCY_AUTO_ASSIGNED",
+                "Emergency Triage System", reason);
+
+        if (notificationDispatcher != null) {
+            notificationDispatcher.dispatchAllChannels(
+                    chosenDoctor.getId(),
+                    chosenDoctor.getFullName(),
+                    chosenDoctor.getRole(),
+                    chosenDoctor.getEmail(),
+                    chosenDoctor.getPhoneNumber(),
+                    patientCode,
+                    latest.getPatientName(),
+                    reason,
+                    "URGENT RiskLens Emergency Assignment: " + latest.getPatientName() + " (" + patientCode + ")",
+                    "Hello " + chosenDoctor.getFullName() + ",\n\n"
+                            + "An emergency patient (" + latest.getPatientName() + ", " + patientCode
+                            + ") with Risk Score " + String.format("%.1f", latest.getRiskScore())
+                            + " (> 95) has been automatically assigned to you as you have the fewest emergency cases.\n\n"
+                            + "Please review immediately in RiskLens.",
+                    "URGENT RiskLens Emergency: " + patientCode + " (Risk " + String.format("%.1f", latest.getRiskScore()) + ") assigned to you."
+            );
+        }
+    }
+
+    private CareUser pickDoctorWithMinimumEmergencyCases(
+            List<CareUser> candidates,
+            List<CareTeamAssignment> allAssignments,
+            Map<String, Double> latestRiskByPatient
+    ) {
+        CareUser best = null;
+        int minEmergency = Integer.MAX_VALUE;
+        int minTotal = Integer.MAX_VALUE;
+
+        for (CareUser doc : candidates) {
+            Set<String> assignedCodes = new HashSet<>();
+            for (CareTeamAssignment a : allAssignments) {
+                if (a.getPatientCode() == null || a.getPatientCode().isBlank()) continue;
+                boolean matchId = doc.getId() != null && Objects.equals(doc.getId(), a.getDoctorId());
+                boolean matchName = doc.getFullName() != null
+                        && a.getDoctorName() != null
+                        && doc.getFullName().trim().equalsIgnoreCase(a.getDoctorName().trim());
+                if (matchId || matchName) {
+                    assignedCodes.add(a.getPatientCode().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+
+            int emergencyCount = 0;
+            for (String code : assignedCodes) {
+                Double score = latestRiskByPatient.get(code);
+                if (score != null && score > EMERGENCY_RISK_THRESHOLD) {
+                    emergencyCount++;
+                }
+            }
+            int totalCount = assignedCodes.size();
+
+            if (emergencyCount < minEmergency
+                    || (emergencyCount == minEmergency && totalCount < minTotal)) {
+                minEmergency = emergencyCount;
+                minTotal = totalCount;
+                best = doc;
+            }
+        }
+        return best;
     }
 
     private void upsertAlert(

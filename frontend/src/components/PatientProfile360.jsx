@@ -18,6 +18,7 @@ import {
   Lock,
   Pill,
   Plus,
+  ShieldCheck,
   Sparkles,
   Stethoscope,
   Trash2,
@@ -30,6 +31,7 @@ import {
   deleteCareNote,
   deletePatientDocument,
   fetchAccessibleMedicalPatients,
+  fetchPatientInsurancePolicies,
   fetchPatientProfile,
   generateClinicalHandoff,
   toggleCareNote,
@@ -200,6 +202,7 @@ export default function PatientProfile360({
   const isDoctor = activeActor?.role === 'DOCTOR';
   const [subTab, setSubTab] = useState('overview');
   const [profile, setProfile] = useState(null);
+  const [insurancePolicies, setInsurancePolicies] = useState([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [authorizedPatients, setAuthorizedPatients] = useState([]);
@@ -253,14 +256,19 @@ export default function PatientProfile360({
   async function loadProfile(code) {
     if (!code) {
       setProfile(null);
+      setInsurancePolicies([]);
       return;
     }
     setLoading(true);
     setErr('');
     setHandoffData(null);
     try {
-      const data = await fetchPatientProfile(code);
+      const [data, policies] = await Promise.all([
+        fetchPatientProfile(code),
+        fetchPatientInsurancePolicies(code).catch(() => []),
+      ]);
       setProfile(data);
+      setInsurancePolicies(Array.isArray(policies) ? policies : []);
     } catch (e) {
       setErr(e.message || 'Unable to load patient 360° profile.');
     } finally {
@@ -902,6 +910,63 @@ export default function PatientProfile360({
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Card 7: Insurance Policy Details */}
+          <div className="card p360-bento-card" style={{ gridColumn: '1 / -1' }}>
+            <h3 className="card-title">
+              <ShieldCheck size={17} color="#0f766e" />
+              Insurance Policy Details ({insurancePolicies.length})
+            </h3>
+            {insurancePolicies.length === 0 ? (
+              <p style={{ margin: '0.75rem 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+                No insurance policy details submitted by this patient yet.
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px', marginTop: '0.85rem' }}>
+                {insurancePolicies.map((pol) => (
+                  <div
+                    key={pol.id}
+                    style={{
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                      background: '#f8fafc',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <strong style={{ fontSize: '0.9rem', color: '#0f172a' }}>{pol.providerName}</strong>
+                      <span className="risk-badge LOW" style={{ fontSize: '0.7rem' }}>{pol.status || 'ACTIVE'}</span>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: '#0f766e', fontWeight: 600 }}>
+                      Policy #: {pol.policyNumber}
+                    </div>
+                    {pol.planName && <div style={{ fontSize: '0.78rem', color: '#334155' }}>Plan: {pol.planName}</div>}
+                    <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                      Type: {pol.coverageType || 'Individual'}
+                      {pol.coverageAmount ? ` • Coverage: ${pol.coverageAmount}` : ''}
+                    </div>
+                    {pol.policyHolderName && (
+                      <div style={{ fontSize: '0.76rem', color: '#475569' }}>Holder: {pol.policyHolderName}</div>
+                    )}
+                    {(pol.validFrom || pol.validUntil) && (
+                      <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                        Validity: {pol.validFrom || '—'} to {pol.validUntil || '—'}
+                      </div>
+                    )}
+                    {pol.tpaOrGroupId && (
+                      <div style={{ fontSize: '0.76rem', color: '#64748b' }}>TPA / Group ID: {pol.tpaOrGroupId}</div>
+                    )}
+                    {pol.notes && (
+                      <div style={{ fontSize: '0.76rem', color: '#64748b' }}>Notes: {pol.notes}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
         </>

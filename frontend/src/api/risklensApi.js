@@ -118,6 +118,7 @@ export const ROLE_ALLOWED_TABS = {
     'calculator',
     'myhealth',
     'teamselect',
+    'insurance',
     'conversation',
   ],
 };
@@ -823,4 +824,42 @@ export async function askSafeMedicationAdvisor(patientCode, payload) {
     }
   );
   return handleResponse(res);
+}
+
+export async function fetchMyInsurancePolicies() {
+  const res = await fetch(`${API_BASE}/insurance/my`, {
+    headers: rbacHeaders(),
+  });
+  return handleResponse(res);
+}
+
+export async function fetchPatientInsurancePolicies(patientCode) {
+  const res = await fetch(
+    `${API_BASE}/patients/${encodeURIComponent(patientCode)}/insurance`,
+    {
+      headers: rbacHeaders(),
+    }
+  );
+  return handleResponse(res);
+}
+
+export async function submitInsurancePolicy(payload) {
+  const res = await fetch(`${API_BASE}/insurance`, {
+    method: 'POST',
+    headers: rbacHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function deleteInsurancePolicy(id) {
+  const res = await fetch(`${API_BASE}/insurance/${id}`, {
+    method: 'DELETE',
+    headers: rbacHeaders(),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(errText || `Failed to delete policy (${res.status})`);
+  }
+  return true;
 }
